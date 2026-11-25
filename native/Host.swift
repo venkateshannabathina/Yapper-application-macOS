@@ -1,0 +1,149 @@
+import AppKit
+import SwiftUI
+import ApplicationServices
+
+final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    var window: NSWindow!
+    var model: FlowModel!
+    var status: NSStatusItem?
+    var wasActiveAtRelease = false
+    var pageAtRelease: FlowPage?
+    var noteAtRelease: FlowModel.NoteTarget?
+    var recordingStart: Date?
+    var recordingEnd: Date?
+    var check = CommandLine.arguments.contains("--check")
+    var ready = false
+    private var onboardingShortcutsSuspended = false
+
+    lazy var voice: Dictation = Dictation(onState: { [weak self] state, message in
+        guard let self, let model=self.model else { return }
+        if state == "processing" {
+            self.wasActiveAtRelease = NSApp.isActive
+            self.pageAtRelease = self.wasActiveAtRelease ? model.page : nil
+            self.noteAtRelease = self.wasActiveAtRelease ? model.captureNoteTarget() : nil
+            self.recordingEnd = Date()
+        }
+        if state == "recording" && self.recordingStart == nil { self.recordingStart = Date(); self.recordingEnd = nil }
+        if state == "idle" || state == "error" { self.recordingStart = nil; self.recordingEnd = nil }
+        model.speechState=state;model.speechMessage=message
+    }, onFinal: { [weak self] raw, id in
+        guard let self, let model=self.model else { return }
+        let duration = self.recordingStart.map { Int((self.recordingEnd ?? Date()).timeIntervalSince($0) * 1000) } ?? 0
+        let result=model.recordTranscript(raw,duration:duration)
+        // Native views and the speech engine share one model. No JS bridge.
+        if self.wasActiveAtRelease && NSApp.isActive {
+            if self.pageAtRelease == .scratchpad && model.insertIntoNote(result.text,target:self.noteAtRelease) {
+                self.voice.finishInHub(id);return
+            }
+            if self.pageAtRelease == .dictate && model.page == .dictate && result.saved {
+                self.voice.finishInHub(id);return
+            }
+        }
+        self.voice.insert(result.text,id:id){inserted in if !inserted {model.notify("Could not insert. Text is available for copying.")}}
+    })
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let supportRoot=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+        let newSupport=supportRoot.appendingPathComponent("Yapper"),legacySupport=supportRoot.appendingPathComponent("FlowDesk")
+        // Preserve existing history and user shortcuts without copying or deleting their profile.
+        let fm=FileManager.default
+        let support = !fm.fileExists(atPath:newSupport.appendingPathComponent("profile.json").path) && fm.fileExists(atPath:legacySupport.appendingPathComponent("profile.json").path) ? legacySupport : newSupport
+        let env=ProcessInfo.processInfo.environment
+        if check && env["FLOWDESK_DATA_DIR"]==nil {FileHandle.standardError.write(Data("Set FLOWDESK_DATA_DIR to an isolated test directory.\n".utf8));exit(2)}
+        let disk=DiskState(folder:env["FLOWDESK_DATA_DIR"].map{URL(fileURLWithPath:$0)} ?? support)
+        model=FlowModel(store:ProfileStore(disk:disk))
+        if check {
+            guard model.profileError==nil else{print("FAIL native profile");exit(1)}
+            if model.history.contains(where:{$0.text=="Hello from FlowDesk."}){
+                print(model.notes.contains(where:{$0.title=="Test note"}) ? "PASS native restart: history and note preserved":"FAIL note persistence")
+                exit(model.notes.contains(where:{$0.title=="Test note"}) ? 0:1)
+            }
+            model.go(.scratchpad);model.setTitle("Test note");model.setBody("A native note.")
+            let result=model.recordTranscript("Hello from FlowDesk.",duration:1000)
+            print(result.saved && model.notes.contains(where:{$0.title=="Test note"}) ? "PASS native store and note model":"FAIL native storage")
+            exit(result.saved && model.notes.contains(where:{$0.title=="Test note"}) ? 0:1)
+        }
+        model.onConfig = { [weak self] in self?.syncVoice() }
+        model.onRecord = { [weak self] in
+            guard let self else{return}
+            if self.model.page == .scratchpad, !self.model.noteList, let editor=self.model.editor {editor.window?.makeFirstResponder(editor)}
+            if self.model.recording {self.voice.stop()} else if !self.model.waiting {self.voice.start()}
+        }
+        model.onCancel={ [weak self] in self?.voice.cancel() }
+        model.onTestInsertion={ [weak self] in self?.voice.testInsertion();self?.model.notify("Focus an empty text field now") }
+        model.onPreviewBar={ [weak self] in self?.voice.previewBar();self?.model.notify("Bar preview · no microphone") }
+        model.onShortcutSuspend={ [weak self] in self?.voice.suspendShortcuts() }
+        model.onShortcutApply={ [weak self] config in self?.voice.installShortcuts(config) }
+        window=FlowDeskWindow(contentRect:NSRect(x:0,y:0,width:510,height:700),
+                        styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
+        window.contentMinSize=NSSize(width:360,height:495)
+        window.contentAspectRatio=NSSize(width:8,height:11)
+        window.title="Yapper";window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true
+        window.backgroundColor = .clear; window.isOpaque = false;window.hasShadow = true
+        window.isMovableByWindowBackground = true
+        let hosting=NSHostingView(rootView:FlowDeskView(model:model))
+        hosting.wantsLayer=true;hosting.layer?.cornerRadius=20;hosting.layer?.masksToBounds=true
+        window.contentView=hosting
+        for button in [NSWindow.ButtonType.closeButton,.miniaturizeButton,.zoomButton] {window.standardWindowButton(button)?.isHidden=false}
+        window.delegate=self;window.isReleasedWhenClosed=false;window.center()
+        window.setFrameAutosaveName("FlowDesk.Portrait")
+        menus();ready=true;model.refreshPermissions()
+        if model.profileError == nil {
+            if model.settings["onboardingSeen"] as? Bool != true && model.history.isEmpty {
+                let saved=model.settings["onboardingStage"] as? String ?? ""
+                model.beginOnboarding(at:OnboardingStep(rawValue:saved) ?? (saved == "learn" ? .permissions : .welcome))
+            } else if !model.permissionsReady {
+                model.beginOnboarding(at:.permissions)
+            }
+        }
+        syncVoice()
+        if !model.onboardingOpen {model.shortcutStatus=voice.installShortcuts(model.shortcutConfig) ?? ""}
+        window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+    }
+
+    func syncVoice() {
+        guard let model else{return}
+        voice.localeIdentifier=model.locale;voice.showBar=model.showBar;voice.contextWords=model.contextWords
+        voice.microphoneUID=model.settings["microphoneUID"] as? String ?? ""
+        if let window { window.appearance = model.theme == "dark" ? NSAppearance(named:.darkAqua) : model.theme == "light" ? NSAppearance(named:.aqua) : nil }
+        if ready && !model.shortcutEditorOpen {
+            if model.onboardingOpen {
+                if !onboardingShortcutsSuspended {voice.suspendShortcuts();onboardingShortcutsSuspended=true}
+            } else if onboardingShortcutsSuspended {
+                onboardingShortcutsSuspended=false
+                model.shortcutStatus=voice.installShortcuts(model.shortcutConfig) ?? ""
+            } else {voice.refreshShortcutPermissions()}
+        }
+    }
+    @objc func showHome() {window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
+    @objc func showSettings() {showHome();model.go(.settings)}
+    @objc func showOnboarding() {showHome();model.beginOnboarding()}
+    @objc func showPermissions() {showHome();model.beginOnboarding(at:.permissions)}
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {showHome();return true}
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
+    func applicationDidBecomeActive(_ notification:Notification) {if ready && !check{model.refreshPermissions();syncVoice()}}
+    func applicationWillTerminate(_ notification:Notification) {if ready{_ = model.saveDraft()}}
+    func menus() {
+        let bar=NSMenu(),app=NSMenu()
+        let root=NSMenuItem();root.submenu=app;bar.addItem(root)
+        app.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",").target=self
+        app.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
+        app.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
+        app.addItem(.separator());app.addItem(withTitle:"Quit Yapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        let edit=NSMenu(title:"Edit")
+        for (title,selector,key) in [("Undo","undo:","z"),("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")] {
+            edit.addItem(withTitle:title,action:NSSelectorFromString(selector),keyEquivalent:key)
+        }
+        let item=NSMenuItem();item.submenu=edit;bar.addItem(item)
+        let win=NSMenu(title:"Window");win.addItem(withTitle:"Close Window",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
+        let w=NSMenuItem();w.submenu=win;bar.addItem(w);NSApp.mainMenu=bar
+        let tray=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
+        tray.button?.image=NSImage(systemSymbolName:"waveform",accessibilityDescription:"Yapper")
+        let menu=NSMenu();menu.addItem(withTitle:"Open Yapper",action:#selector(showHome),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
+        menu.addItem(.separator());menu.addItem(withTitle:"Quit Yapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        tray.menu=menu;status=tray
+    }
+}

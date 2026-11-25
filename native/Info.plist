@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Yapper</string>
+<key>CFBundleName</key><string>Yapper</string>
+<key>CFBundleDisplayName</key><string>Yapper</string>
+<key>CFBundleIdentifier</key><string>studio.yapper.local</string>
+<key>CFBundleIconFile</key><string>YapperIcon.icns</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSMicrophoneUsageDescription</key><string>Use your microphone when you start a dictation.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Transcribe your dictation using Apple Speech. Some languages require Apple’s online service.</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>

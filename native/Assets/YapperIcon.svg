@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <title>Yapper — Fn microphone key</title>
+  <defs>
+    <linearGradient id="rim" x1="98" y1="88" x2="926" y2="939" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F3F7FF"/>
+      <stop offset=".47" stop-color="#BBCDED"/>
+      <stop offset="1" stop-color="#3C5E99"/>
+    </linearGradient>
+    <linearGradient id="face" x1="174" y1="98" x2="858" y2="873" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#87A8E0"/>
+      <stop offset=".52" stop-color="#6D91CB"/>
+      <stop offset="1" stop-color="#5279B8"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="512" y1="777" x2="512" y2="937" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5279B8"/>
+      <stop offset="1" stop-color="#35578F"/>
+    </linearGradient>
+  </defs>
+  <!-- A real keycap: a subtle lower edge and a large, legible face. -->
+  <rect x="96" y="113" width="832" height="842" rx="190" fill="#273F6B" opacity=".16"/>
+  <rect x="96" y="105" width="832" height="827" rx="188" fill="url(#edge)"/>
+  <rect x="96" y="82" width="832" height="827" rx="188" fill="url(#rim)"/>
+  <rect x="106" y="92" width="812" height="807" rx="178" fill="url(#face)"/>
+  <path d="M284 111H740C828 111 899 182 899 270" stroke="#FFF" stroke-opacity=".27" stroke-width="6" stroke-linecap="round"/>
+  <!-- The original lowercase fn legend is redrawn as crisp vector strokes. -->
+  <g stroke="#213A65" stroke-opacity=".18" stroke-width="47" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 5)">
+    <path d="M264 757V556C264 522 282 502 316 502H345M222 594H344"/>
+    <path d="M404 757V594M404 652C404 620 429 594 461 594S520 620 520 652V757"/>
+  </g>
+  <g stroke="#FFF" stroke-width="45" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M264 757V556C264 522 282 502 316 502H345M222 594H344"/>
+    <path d="M404 757V594M404 652C404 620 429 594 461 594S520 620 520 652V757"/>
+  </g>
+  <!-- Microphone stays in the top right, as in the supplied mark. -->
+  <g fill="#171F31" stroke="#171F31">
+    <rect x="687" y="219" width="77" height="148" rx="38.5" stroke="none"/>
+    <path d="M654 329V355C654 395 686 427 725 427S797 395 797 355V329M725 427V468M684 468H766" stroke-width="23" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+</svg>
