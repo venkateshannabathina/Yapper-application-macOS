@@ -1,157 +1,326 @@
 import AppKit
 
-/// Independently implemented desktop overlay; no vendor artwork or code is bundled.
 final class RecordingBar {
-    enum Mode:Equatable {case resting,listening(handsFree:Bool),processing,message(String),preview}
-    enum Edge:String {case bottom,left,right}
-    private let meter:AudioLevelMeter
-    private let window:BarPanel
-    private let view:BarSurface
-    private var timer:Timer?
-    private var envelope=WaveformEnvelope()
-    private var tick=0.0
-    private var mode:Mode = .resting
-    private var enabled=false
-    private var suppressed=false
-    private var moving=false
-    private var edge=Edge(rawValue:UserDefaults.standard.string(forKey:"FlowDesk.RecordingBarEdge") ?? "bottom") ?? .bottom
-    private var displayNumber:NSNumber?
-    private var lastVisibleFrame:NSRect?
-    private let primary:()->Void
-    private let stop:()->Void
-    private let cancel:()->Void
+    enum Mode: Equatable { case resting, starting(handsFree: Bool), listening(handsFree: Bool), processing, message(String), preview }
+    enum Edge: String, CaseIterable { case bottom, left, right, top }
+    private enum DragPhase { case idle, dragging, returning }
 
-    init(meter:AudioLevelMeter,primary:@escaping()->Void,stop:@escaping()->Void,cancel:@escaping()->Void){
-        self.meter=meter;self.primary=primary;self.stop=stop;self.cancel=cancel
-        window=BarPanel(contentRect:NSRect(x:0,y:0,width:50,height:16),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-        window.level = .floating;window.isOpaque=false;window.backgroundColor = .clear;window.hasShadow=true;window.hidesOnDeactivate=false
-        window.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle];window.isReleasedWhenClosed=false
-        view=BarSurface(frame:window.contentView?.bounds ?? .zero);view.autoresizingMask=[.width,.height];window.contentView=view
-        view.onPrimary={ [weak self] in self?.pressed() };view.onStop={ [weak self] in self?.finished() };view.onCancel={ [weak self] in self?.cancelled() }
-        view.onDrag={ [weak self] point in self?.drag(to:point) };view.onDrop={ [weak self] point in self?.snap(to:point) }
+    private let meter: AudioLevelMeter
+    private let window = BarPanel()
+    private let view = BarSurface(frame: .zero)
+    private let dragWindow = BarPanel()
+    private let dragView = BarDragSurface(frame: .zero)
+    private let primary: () -> Void
+    private let stop: () -> Void
+    private let cancel: () -> Void
+    private let openApp: () -> Void
+    private var timer: Timer?
+    private var envelope = FlowBarEnvelope()
+    private var mode: Mode = .resting
+    private var enabled = false
+    private var suppressed = false
+    private var edge = Edge(rawValue: UserDefaults.standard.string(forKey: "FlowDesk.RecordingBarEdge") ?? "bottom") ?? .bottom
+    private var hoverBegan: TimeInterval?
+    private var recordingBegan: TimeInterval = 0
+    private var transition = BarTransition()
+    private var tooltip: BarSurface.Tooltip?
+    private var tooltipFrom = 0.0
+    private var tooltipGoal = 0.0
+    private var tooltipTime = 0.0
+    private var processingBegan = 0.0
+    private var processingSpinnerStarted = false
+    private var deferredIdle = false
+    private var dragPhase: DragPhase = .idle
+    private var dragSince = 0.0
+    private var dragPoint = NSPoint.zero
+    private var dragOrigin = NSPoint.zero
+    private var dragDestination = NSPoint.zero
+    private var dragScreen: NSScreen?
+    private var selectedEdge: Edge = .bottom
+    private var selectedAt = 0.0
+    private var targetStart = [Edge: Double]()
+    private var dragOpacityAtRelease = 1.0
+
+    init(meter: AudioLevelMeter, primary: @escaping () -> Void, stop: @escaping () -> Void,
+         cancel: @escaping () -> Void, openApp: @escaping () -> Void = {}) {
+        self.meter=meter;self.primary=primary;self.stop=stop;self.cancel=cancel;self.openApp=openApp
+        window.level = .floating
+        dragWindow.level = .screenSaver
+        window.contentView=view;dragWindow.contentView=dragView
+        view.autoresizingMask=[.width,.height];dragView.autoresizingMask=[.width,.height]
+        view.onAction={ [weak self] action in self?.perform(action) }
+        view.onDrag={ [weak self] point in self?.drag(to:point) }
+        view.onDrop={ [weak self] point in self?.drop(at:point) }
     }
-    deinit{timer?.invalidate();window.orderOut(nil)}
-    func setEnabled(_ value:Bool){guard enabled != value else{return};enabled=value;refreshVisibility()}
-    func suppress(_ value:Bool){guard suppressed != value else{return};suppressed=value;refreshVisibility()}
-    func show(_ next:Mode){
-        let changed=mode != next;mode=next
-        if changed {if case .listening = next {envelope.clear()};view.mode=next;tick=0;refreshVisibility()}
-        else if enabled && !suppressed && !window.isVisible {refreshVisibility()}
-    }
-    private func refreshVisibility(){
-        timer?.invalidate();timer=nil
-        guard enabled && !suppressed else{window.orderOut(nil);return}
-        view.mode=mode;place(force:true)
-        window.orderFrontRegardless()
-        let interval:TimeInterval=mode == .resting ? 0.25:1.0/30.0
-        let t=Timer(timeInterval:interval,repeats:true){[weak self] _ in self?.advance()}
-        RunLoop.main.add(t,forMode:.common);timer=t
-    }
-    private func size()->NSSize {
-        switch mode {
-        case .resting:return NSSize(width:50,height:15)
-        case .listening(let handsFree):return NSSize(width:handsFree ? 108:75,height:31)
-        case .processing:return NSSize(width:76,height:29)
-        case .message(let text):return NSSize(width:max(116,CGFloat(text.count*7+18)),height:31)
-        case .preview:return NSSize(width:108,height:31)
+    deinit { timer?.invalidate();window.orderOut(nil);dragWindow.orderOut(nil) }
+
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    private var visible: Bool { enabled && !suppressed }
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    func setShortcutLabel(_ label: String) { view.shortcut=label;view.needsDisplay=true }
+    func setEnabled(_ value: Bool) { guard value != enabled else{return};enabled=value;refreshVisibility() }
+    func suppress(_ value: Bool) { guard value != suppressed else{return};suppressed=value;refreshVisibility() }
+
+    func show(_ next: Mode) {
+        guard next != mode || deferredIdle else { refreshVisibility();return }
+        let time=now
+        if next == .resting, mode == .processing, visible, !reduceMotion,
+           time-processingBegan < BarMotion.processingDelay+BarMotion.resize {
+            deferredIdle=true;return
         }
-    }
-    private func screen(at point:NSPoint)->NSScreen?{NSScreen.screens.first{$0.frame.contains(point)} ?? NSScreen.main}
-    private func place(force:Bool=false){
-        guard !moving,let screen=screen(at:NSEvent.mouseLocation) else{return}
-        let number=screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-        guard force || number != displayNumber || lastVisibleFrame != screen.visibleFrame else{return};displayNumber=number;lastVisibleFrame=screen.visibleFrame
-        let b=screen.visibleFrame;let s=size();let gap:CGFloat=6;let origin:NSPoint
-        switch edge{
-        case .bottom:origin=NSPoint(x:b.midX-s.width/2,y:b.minY+gap)
-        case .left:origin=NSPoint(x:b.minX+gap,y:b.midY-s.height/2)
-        case .right:origin=NSPoint(x:b.maxX-s.width-gap,y:b.midY-s.height/2)
-        }
-        window.setFrame(NSRect(origin:origin,size:s),display:true);view.needsDisplay=true
-    }
-    private func advance(){
-        guard enabled && !suppressed else{return}
-        place()
-        switch mode{
-        case .resting:return
-        case .listening: view.waveform=envelope.advance(meter.sample())
-        case .preview:tick+=1.0/30.0;view.waveform=envelope.advance(0.30+0.60*abs(sin(tick*6.5)*sin(tick*2.3)))
-        case .processing:tick+=1.0/30.0;view.progress=tick
-        case .message:return
-        }
-        view.needsDisplay=true
-    }
-    private func pressed(){switch mode{case .resting:primary();case .listening:stop();case .preview:show(.resting);default:break}}
-    private func finished(){if mode == .preview {show(.resting)}else if case .listening = mode {stop()}}
-    private func cancelled(){if mode == .preview {show(.resting)}else if case .listening = mode {cancel()}}
-    private func drag(to point:NSPoint){guard mode == .resting else{return};moving=true;let s=window.frame.size;window.setFrameOrigin(NSPoint(x:point.x-s.width/2,y:point.y-s.height/2))}
-    private func snap(to point:NSPoint){
-        guard moving,let s=screen(at:point) else{moving=false;return};moving=false;let b=s.visibleFrame
-        let distances:[(Edge,CGFloat)]=[(.bottom,abs(point.y-b.minY)),(.left,abs(point.x-b.minX)),(.right,abs(point.x-b.maxX))]
-        edge=distances.min{$0.1<$1.1}?.0 ?? .bottom;UserDefaults.standard.set(edge.rawValue,forKey:"FlowDesk.RecordingBarEdge");place(force:true)
-    }
-}
-
-private final class BarPanel:NSPanel {
-    override var canBecomeKey:Bool{false}
-    override var canBecomeMain:Bool{false}
-}
-
-private final class BarButton:NSButton {
-    override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
-}
-
-private final class BarSurface:NSView {
-    var mode:RecordingBar.Mode = .resting {didSet{updateControls();needsDisplay=true}}
-    var waveform=Array(repeating:0.0,count:11)
-    var progress=0.0
-    var onPrimary:()->Void={};var onStop:()->Void={};var onCancel:()->Void={}
-    var onDrag:(NSPoint)->Void={_ in};var onDrop:(NSPoint)->Void={_ in}
-    private var initial:NSPoint?
-    private var dragged=false
-    private let cancelButton=BarButton(frame:.zero)
-    private let stopButton=BarButton(frame:.zero)
-    override init(frame:NSRect){super.init(frame:frame);setup()}
-    required init?(coder:NSCoder){super.init(coder:coder);setup()}
-    private var interactive:Bool{if case .listening(let free)=mode{return free};return mode == .preview}
-    private func setup(){
-        setAccessibilityElement(true);setAccessibilityRole(.group);setAccessibilityLabel("Yapper recording bar")
-        configure(cancelButton,symbol:"xmark",label:"Cancel recording",color:NSColor(white:0.45,alpha:1),action:#selector(cancelPressed))
-        configure(stopButton,symbol:"stop.fill",label:"Finish recording",color:NSColor(red:0.96,green:0.40,blue:0.41,alpha:1),action:#selector(stopPressed))
-        addSubview(cancelButton);addSubview(stopButton);updateControls()
-    }
-    private func configure(_ button:NSButton,symbol:String,label:String,color:NSColor,action:Selector){
-        button.isBordered=false;button.bezelStyle = .regularSquare;button.image=NSImage(systemSymbolName:symbol,accessibilityDescription:label)?.withSymbolConfiguration(.init(pointSize:10,weight:.semibold));button.imagePosition = .imageOnly;button.contentTintColor = .white;button.toolTip=label;button.setAccessibilityLabel(label);button.target=self;button.action=action;button.wantsLayer=true;button.layer?.backgroundColor=color.cgColor;button.layer?.cornerRadius=9
-    }
-    private func updateControls(){
-        cancelButton.isHidden = !interactive;stopButton.isHidden = !interactive
-        let label:String
-        switch mode{case .resting:label="Start hands-free dictation";case .listening:label="Listening";case .processing:label="Processing dictation";case .message(let text):label=text;case .preview:label="Recording bar preview"}
-        setAccessibilityLabel(label);needsLayout=true
-        toolTip=mode == .resting ? "Click to dictate · drag to move":nil
-    }
-    override func layout(){super.layout();let d:CGFloat=18;let y=(bounds.height-d)/2;cancelButton.frame=NSRect(x:6,y:y,width:d,height:d);stopButton.frame=NSRect(x:bounds.width-d-6,y:y,width:d,height:d)}
-    @objc private func cancelPressed(){onCancel()}
-    @objc private func stopPressed(){onStop()}
-    override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
-    override func mouseDown(with event:NSEvent){initial=NSEvent.mouseLocation;dragged=false}
-    override func mouseDragged(with event:NSEvent){guard mode == .resting,let initial else{return};let p=NSEvent.mouseLocation;if hypot(p.x-initial.x,p.y-initial.y)>4 || dragged{dragged=true;onDrag(p)}}
-    override func mouseUp(with event:NSEvent){if dragged{onDrop(NSEvent.mouseLocation)}else{onPrimary()};initial=nil;dragged=false}
-    override func draw(_ dirtyRect:NSRect){
-        super.draw(dirtyRect)
-        let rect=bounds.insetBy(dx:0.8,dy:0.8);let path=NSBezierPath(roundedRect:rect,xRadius:rect.height/2,yRadius:rect.height/2)
-        NSColor.black.setFill();path.fill();NSColor(red:0.29,green:0.28,blue:0.31,alpha:1).setStroke();path.lineWidth=1.2;path.stroke()
-        switch mode {
+        deferredIdle=false
+        let previous=mode
+        mode=next;hoverBegan=nil;setTooltip(nil,at:time)
+        if dragPhase != .idle { endDrag() }
+        switch next {
         case .resting:
-            for i in 0..<5 {let x=bounds.midX+CGFloat(i-2)*5;dot(x:x,y:bounds.midY,diameter:2.1,alpha:0.43)}
-        case .listening,.preview:
-            let available:CGFloat=interactive ? 44:49;let stride=available/CGFloat(waveform.count);let barWidth:CGFloat=2.1
-            for (i,level) in waveform.enumerated(){let h=2.5+CGFloat(level)*18.5;let x=bounds.midX-available/2+CGFloat(i)*stride+(stride-barWidth)/2;let r=NSRect(x:x,y:bounds.midY-h/2,width:barWidth,height:h);NSColor(white:0.98,alpha:1).setFill();NSBezierPath(roundedRect:r,xRadius:barWidth/2,yRadius:barWidth/2).fill()}
+            if previous == .processing {
+                var finished=transition.at(time)
+                finished.spinner=0;finished.actions=0;finished.meterSpan=0.35
+                transition.reset(to:finished,at:time)
+            }
+            animate(.idle,at:time)
+        case .starting(let handsFree):
+            recordingBegan=time;envelope.clear();beginRecordingAppearance(handsFree: handsFree, at: time)
+        case .listening(let handsFree):
+            if case .starting = previous {} else {
+                recordingBegan=time;envelope.clear();beginRecordingAppearance(handsFree: handsFree, at: time)
+            }
+            animate(handsFree ? .recording : .hold,at:time,duration:0.150)
+        case .preview:
+            recordingBegan=time;envelope.clear();beginRecordingAppearance(handsFree:true,at:time)
         case .processing:
-            for i in 0..<5 {let phase=progress*5.6-Double(i)*0.72;let a=0.28+0.72*max(0,sin(phase));dot(x:bounds.midX+CGFloat(i-2)*7,y:bounds.midY,diameter:3.0,alpha:a)}
+            processingBegan=time;processingSpinnerStarted=false
+            tooltip=nil;tooltipGoal=0;tooltipFrom=0
+            var dimmed=transition.goal
+            dimmed.waveform=0.4;dimmed.microphone=0;dimmed.ring=0
+            animate(dimmed,at:time)
         case .message(let text):
-            let attributes:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:11,weight:.medium),.foregroundColor:NSColor.white];let s=(text as NSString).size(withAttributes:attributes);(text as NSString).draw(at:NSPoint(x:bounds.midX-s.width/2,y:bounds.midY-s.height/2),withAttributes:attributes)
+            animate(BarAppearance(length:max(116,Double(text.count*7+18)),thickness:30,darkness:1),at:time)
+        }
+        view.mode=next
+        refreshVisibility()
+    }
+
+    private func animate(_ style: BarAppearance, at time: TimeInterval, duration: Double=BarMotion.resize) {
+        transition.move(to:style,at:time,duration:reduceMotion ? 0 : duration)
+    }
+    private func beginRecordingAppearance(handsFree: Bool, at time: TimeInterval) {
+        tooltip=nil;tooltipFrom=0;tooltipGoal=0
+        var start=transition.at(time)
+        start.microphone=0;start.ring=0;start.waveform=1;start.meterSpan=1
+        transition.reset(to:start,at:time)
+        animate(handsFree ? .recording:.hold,at:time,duration:0.150)
+    }
+    private func tooltipAlpha(at time: TimeInterval) -> Double {
+        BarMotion.mix(tooltipFrom,tooltipGoal,BarMotion.ease((time-tooltipTime)/(reduceMotion ? 0.001:BarMotion.tooltip)))
+    }
+    private func setTooltip(_ next: BarSurface.Tooltip?, at time: TimeInterval) {
+        if next == nil && tooltipGoal == 0 { return }
+        if next == tooltip && tooltipGoal == 1 { return }
+        tooltipFrom=tooltipAlpha(at:time);tooltipTime=time
+        if let next { tooltip=next;tooltipGoal=1 } else { tooltipGoal=0 }
+    }
+
+    private func refreshVisibility() {
+        guard visible else {
+            timer?.invalidate();timer=nil
+            hoverBegan=nil;tooltip=nil;tooltipFrom=0;tooltipGoal=0
+            if mode == .resting { transition.reset(to:.idle,at:now) }
+            view.resetGesture()
+            endDrag();window.orderOut(nil);return
+        }
+        if !window.isVisible {
+            place(on:screen(at:NSEvent.mouseLocation))
+            window.orderFrontRegardless()
+        }
+        if timer == nil {
+            let timer=Timer(timeInterval:BarMotion.frameInterval,repeats:true) { [weak self] _ in self?.advance() }
+            RunLoop.main.add(timer,forMode:.common);self.timer=timer
+        }
+        advance()
+    }
+    private func screen(at point: NSPoint) -> NSScreen? {
+        NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
+    }
+    private func place(on screen: NSScreen?) {
+        guard let screen else{return}
+        let b=BarDragSurface.workArea(for:screen)
+        let size: NSSize, origin: NSPoint
+        switch edge {
+        case .bottom:
+            size=NSSize(width:min(520,b.width),height:110)
+            origin=NSPoint(x:b.midX-size.width/2,y:b.minY+13)
+        case .top:
+            size=NSSize(width:min(520,screen.frame.width),height:110)
+            origin=NSPoint(x:screen.frame.midX-size.width/2,y:b.maxY-size.height-5)
+        case .left:
+            size=NSSize(width:200,height:min(520,b.height))
+            origin=NSPoint(x:b.minX+5,y:b.midY-size.height/2)
+        case .right:
+            size=NSSize(width:200,height:min(520,b.height))
+            origin=NSPoint(x:b.maxX-size.width-5,y:b.midY-size.height/2)
+        }
+        let frame=NSRect(origin:origin,size:size)
+        view.edge=edge
+        if window.frame != frame { window.setFrame(frame,display:true);view.needsDisplay=true }
+    }
+
+    private func advance() {
+        guard visible else{return}
+        let time=now
+        if deferredIdle, time-processingBegan >= BarMotion.processingDelay+BarMotion.resize { show(.resting);return }
+        if mode == .processing, !processingSpinnerStarted, time-processingBegan >= (reduceMotion ? 0:BarMotion.processingDelay) {
+            processingSpinnerStarted=true
+            animate(.processing,at:time)
+        }
+        if dragPhase != .idle { advanceDrag(at:time);return }
+        let mouse=NSEvent.mouseLocation
+        if !view.pressed && hoverBegan == nil { place(on:screen(at:mouse)) }
+        let local=window.convertPoint(fromScreen:mouse)
+        view.visualStyle=transition.at(time)
+        let inside=view.interactionContains(local)
+        if mode == .resting {
+            let canHover=hoverBegan != nil ? inside : transition.settled(at:time) && view.idleContains(local)
+            if canHover || view.pressed {
+                if hoverBegan == nil { hoverBegan=time;animate(.hover,at:time) }
+                if let began=hoverBegan, time-began >= BarMotion.resize {
+                    setTooltip(view.action(at:local) == .secondary ? .secondary : .dictate,at:time)
+                }
+            } else if hoverBegan != nil {
+                hoverBegan=nil;tooltip=nil;tooltipGoal=0;tooltipFrom=0
+                var collapsed=transition.at(time)
+                collapsed.microphone=0;collapsed.ring=0;collapsed.darkness=1
+                transition.reset(to:collapsed,at:time)
+                animate(.idle,at:time)
+            }
+        } else if interactiveRecording {
+            switch view.action(at:local) {
+            case .finish: setTooltip(.finish,at:time)
+            case .cancel: setTooltip(.cancel,at:time)
+            default: setTooltip(nil,at:time)
+            }
+        }
+        let activeTime=max(0,time-recordingBegan)
+        switch mode {
+        case .listening: view.heights=envelope.advance(meter.sample(),time:activeTime)
+        case .preview:
+            let sample=0.16+0.45*abs(sin(activeTime*4.8)*sin(activeTime*2.1))
+            view.heights=envelope.advance(sample,time:activeTime)
+        case .starting: view.heights=FlowBarEnvelope.floorHeights
+        default: break // Processing freezes the existing bars.
+        }
+        view.visualStyle=transition.at(time)
+        switch mode {
+        case .starting(let free), .listening(let free):
+            if free { view.visualStyle.actions=reduceMotion ? 1:BarMotion.growth((activeTime-0.033)/BarMotion.resize) }
+        case .preview: view.visualStyle.actions=reduceMotion ? 1:BarMotion.growth((activeTime-0.033)/BarMotion.resize)
+        default: break
+        }
+        if case .starting = mode { view.meterBrightness=0.4 }
+        else { view.meterBrightness=activeTime < 0.50 && mode != .processing ? 0.4:1 }
+        view.progress=time-processingBegan
+        view.nudge=hoverBegan.map { reduceMotion ? BarMotion.Nudge(dot:1) : BarMotion.ringNudge(time-$0) } ?? BarMotion.Nudge()
+        view.tooltipAlpha=tooltipAlpha(at:time);view.tooltip=tooltip
+        if tooltipGoal == 0 && view.tooltipAlpha < 0.001 { tooltip=nil;view.tooltip=nil }
+        let hit=mode == .resting && hoverBegan == nil
+            ? transition.settled(at:time) && view.idleContains(local)
+            : view.interactionContains(local)
+        window.ignoresMouseEvents = !view.pressed && !hit
+        view.updateDrawing()
+    }
+    private var interactiveRecording: Bool {
+        if case .listening(let handsFree)=mode { return handsFree }
+        return mode == .preview
+    }
+    private func perform(_ action: BarSurface.Action) {
+        switch mode {
+        case .resting: if action == .secondary { openApp() } else if action == .primary { primary() }
+        case .starting: if action == .cancel || action == .finish { cancel() }
+        case .listening:
+            if action == .cancel { cancel() } else if action == .finish || action == .primary { stop() }
+        case .preview:
+            if action == .finish {
+                show(.processing)
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.30) { [weak self] in
+                    guard self?.mode == .processing else{return};self?.show(.resting)
+                }
+            } else if action == .cancel || action == .primary { show(.resting) }
+        default: break
         }
     }
-    private func dot(x:CGFloat,y:CGFloat,diameter:CGFloat,alpha:Double){NSColor(white:1,alpha:CGFloat(alpha)).setFill();NSBezierPath(ovalIn:NSRect(x:x-diameter/2,y:y-diameter/2,width:diameter,height:diameter)).fill()}
+
+    private func selection(at time: TimeInterval) -> [Edge: Double] {
+        let t=BarMotion.ease((time-selectedAt)/BarMotion.target)
+        return Dictionary(uniqueKeysWithValues:Edge.allCases.map { e in
+            (e,BarMotion.mix(targetStart[e] ?? 0,e == selectedEdge ? 1:0,t))
+        })
+    }
+    private func drag(to point: NSPoint) {
+        guard mode == .resting,dragPhase != .returning,let screen=screen(at:point) else{return}
+        let time=now
+        if dragPhase == .idle {
+            dragPhase = .dragging;dragSince=time;view.hiddenForDrag=true;view.needsDisplay=true
+            tooltip=nil;tooltipGoal=0;tooltipFrom=0
+            selectedEdge=edge;selectedAt=time;targetStart=[edge:1]
+        }
+        dragScreen=screen
+        if dragWindow.frame != screen.frame { dragWindow.setFrame(screen.frame,display:true) }
+        let area=BarDragSurface.workArea(for:screen)
+        dragView.workArea=area.offsetBy(dx:-screen.frame.minX,dy:-screen.frame.minY)
+        dragView.topCenterX=screen.frame.width/2
+        dragPoint=point
+        let chosen=BarDragSurface.nearest(to:point,in:area,topCenterX:screen.frame.midX)
+        if chosen != selectedEdge {
+            targetStart=selection(at:time);selectedAt=time;selectedEdge=chosen
+        }
+        advanceDrag(at:time)
+        if !dragWindow.isVisible { dragWindow.orderFrontRegardless() }
+    }
+    private func drop(at point: NSPoint) {
+        guard dragPhase == .dragging,let screen=dragScreen else{return}
+        let time=now
+        let area=BarDragSurface.workArea(for:screen)
+        let chosen=BarDragSurface.nearest(to:point,in:area,topCenterX:screen.frame.midX)
+        if chosen != selectedEdge { targetStart=selection(at:time);selectedAt=time;selectedEdge=chosen }
+        dragOrigin=point;dragDestination=BarDragSurface.anchor(selectedEdge,in:area,topCenterX:screen.frame.midX)
+        dragOpacityAtRelease=BarMotion.easeIn((time-dragSince)/BarMotion.veilIn)
+        dragSince=time;dragPhase = .returning
+        advanceDrag(at:time)
+    }
+    private func advanceDrag(at time: TimeInterval) {
+        guard let screen=dragScreen else { endDrag();return }
+        let elapsed=time-dragSince
+        var ghost=dragPoint
+        switch dragPhase {
+        case .idle: return
+        case .dragging: dragView.veil=BarMotion.easeIn(elapsed/BarMotion.veilIn)
+        case .returning:
+            if elapsed >= BarMotion.snap || reduceMotion {
+                edge=selectedEdge;UserDefaults.standard.set(edge.rawValue,forKey:"FlowDesk.RecordingBarEdge")
+                hoverBegan=nil;transition.reset(to:.idle,at:time);view.visualStyle = .idle
+                place(on:screen);endDrag();window.ignoresMouseEvents=true;return
+            }
+            dragView.veil=dragOpacityAtRelease*(1-BarMotion.easeOut(elapsed/BarMotion.veilOut))
+            let t=BarMotion.returning(elapsed/BarMotion.snap)
+            ghost=NSPoint(x:BarMotion.mix(dragOrigin.x,dragDestination.x,t),y:BarMotion.mix(dragOrigin.y,dragDestination.y,t))
+        }
+        dragView.ghost=NSPoint(x:ghost.x-screen.frame.minX,y:ghost.y-screen.frame.minY)
+        dragView.highlights=selection(at:time);dragView.needsDisplay=true
+    }
+    private func endDrag() {
+        dragPhase = .idle;dragScreen=nil;dragWindow.orderOut(nil);view.hiddenForDrag=false;view.needsDisplay=true
+    }
+}
+
+private final class BarPanel: NSPanel {
+    init() {
+        super.init(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        isOpaque=false;backgroundColor = .clear;hasShadow=false;hidesOnDeactivate=false
+        collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        isReleasedWhenClosed=false;ignoresMouseEvents=true
+    }
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
 }

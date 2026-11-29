@@ -97,6 +97,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 model.beginOnboarding(at:.permissions)
             }
         }
+        voice.openApp = { [weak self] in self?.showHome() }
         syncVoice()
         if !model.onboardingOpen {model.shortcutStatus=voice.installShortcuts(model.shortcutConfig) ?? ""}
         window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)

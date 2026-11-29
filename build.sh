@@ -31,6 +31,7 @@ mkdir -p "$bundle/MacOS" "$bundle/Resources"
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" native/*.swift -o "$bundle/MacOS/Yapper"
 cp native/Info.plist "$bundle/Info.plist"
 cp native/Assets/OnboardingArt.png native/Assets/OnboardingWordmark.svg "$bundle/Resources/"
+cp native/Assets/Figtree.ttf native/Assets/Figtree-OFL.txt "$bundle/Resources/"
 swift -module-cache-path "$PWD/build/swift-cache" native/Assets/generate-icon.swift native/Assets/YapperIcon.svg "$bundle/Resources/YapperIcon.icns"
 if [ "$release" = 1 ]; then
     codesign --force --sign "$identity" --options runtime --timestamp --entitlements native/Release.entitlements "$app"

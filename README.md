@@ -22,7 +22,7 @@ For distribution outside the App Store, obtain a Developer ID Application certif
 - Dictate opens directly to history with a single copy action per transcript. No search, account, greeting, name, metrics or promotional card.
 - Native speech recognition, editable push-to-talk and hands-free shortcuts (defaults Fn and Control + Option + Shift + D), Escape cancellation, recording indicator, and Accessibility text insertion when permitted.
 - Settings → Shortcuts → Change opens a native editor with up to four key bindings per mode, Fn alone support, validation, reset, and local persistence.
-- Native floating recording bar with resting dots, audio-driven waveform, processing animation, hands-free controls, and draggable edge docking. See `RECORDING_BAR.md`.
+- Native floating recording bar with hover expansion, tooltips, ten-bar audio meter, processing spinner, and animated edge docking. See `RECORDING_BAR.md`.
 - Existing local vocabulary and style data remain compatible with the native formatter, but their separate screens are no longer exposed.
 - Scratchpad is no longer exposed in the interface. Previously saved notes are preserved in the local profile.
 - Settings has only Shortcuts, Microphone, My languages, App Language, and Theme. Microphone selection applies to this app's input engine; the active dictation language uses Apple Speech's supported locales. English, Japanese, and Telugu are available for the main app interface, and light/dark/system themes are supported.
@@ -49,4 +49,4 @@ Installed Yapper stores its own profile in `~/Library/Application Support/Yapper
 
 Run `swiftc native/ProfileStore.swift native/TranscriptProcessor.swift tests/native-profile.swift -o /tmp/flowdesk-profile-check && /tmp/flowdesk-profile-check` to test the native profile, migration compatibility, formatting and note versions. Run `sh tests/native-check.sh` in an interactive Mac session to check persistence between two isolated application processes. Neither test requests microphone access.
 
-Live microphone use, external-app insertion, and installed-reference visual parity still require manual verification in an interactive Mac session. The current implementation has a successful native build, not a verified live speech session. Team sync, cloud accounts, meeting transcription and command mode are outside this build. The product is not affiliated with Wispr Flow.
+Native bar geometry, state transitions, audio-level smoothing, and edge docking are covered by automated checks. Live microphone use and external-app insertion still require manual verification in an interactive Mac session. Team sync, cloud accounts, meeting transcription and command mode are outside this build. The product is not affiliated with Wispr Flow.

@@ -43,7 +43,8 @@ final class Dictation: NSObject {
     private var lastTranscript = ""
     private var recoveryPanel: NSPanel?
     private let meter=AudioLevelMeter()
-    private lazy var recordingBar=RecordingBar(meter:meter,primary:{[weak self] in self?.toggleHandsFree()},stop:{[weak self] in self?.stop()},cancel:{[weak self] in self?.cancel()})
+    private lazy var recordingBar=RecordingBar(meter:meter,primary:{[weak self] in self?.toggleHandsFree()},stop:{[weak self] in self?.stop()},cancel:{[weak self] in self?.cancel()},openApp:{[weak self] in self?.openApp()})
+    var openApp: () -> Void = {}
     private var previewWork:DispatchWorkItem?
     private lazy var shortcuts:GlobalShortcutRouter={
         let router=GlobalShortcutRouter()
@@ -62,7 +63,10 @@ final class Dictation: NSObject {
     deinit { finalDeadline?.cancel();stopAudio();task?.cancel() }
 
     func start() { begin(.button) }
-    func installShortcuts(_ config:ShortcutConfiguration)->String? { shortcuts.configure(config) }
+    func installShortcuts(_ config:ShortcutConfiguration)->String? {
+        recordingBar.setShortcutLabel((config.hold.first ?? config.handsFree.first)?.display ?? "")
+        return shortcuts.configure(config)
+    }
     func suspendShortcuts(){shortcuts.suspend()}
     func refreshShortcutPermissions(){shortcuts.refreshPermissions()}
 
@@ -84,7 +88,7 @@ final class Dictation: NSObject {
         phase = .requesting
         target = TextDelivery.capture()
         reserveEscape()
-        recordingBar.show(.processing)
+        recordingBar.show(.starting(handsFree:source != .hold))
         onState("requesting", "Checking microphone and speech access…")
         switch SFSpeechRecognizer.authorizationStatus() {
         case .authorized: checkMicrophone(id)

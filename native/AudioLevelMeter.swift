@@ -30,20 +30,34 @@ final class AudioLevelMeter {
     func reset(){lock.lock();level=0;updated=0;lock.unlock()}
 }
 
-/// A short rolling amplitude envelope produces differentiated bars, with
-/// a fast attack and tapered release. All motion comes from audio levels.
-struct WaveformEnvelope {
-    private(set) var heights=Array(repeating:0.0,count:11)
-    private var samples=Array(repeating:0.0,count:11)
-    mutating func advance(_ level:Double)->[Double] {
-        samples.removeFirst();samples.append(max(0,min(1,level)))
-        for i in heights.indices {
-            let distance=abs(Double(i)-5)/5
-            let weight=(1.0-distance*0.51)*(i.isMultiple(of:2) ? 0.85:1.0)
-            let target=samples[i]*weight
-            heights[i]+=(target-heights[i])*(target>heights[i] ? 0.56:0.24)
-        }
-        return heights
+/// Ten tapered marks with a smoothed amplitude and staggered one-second motion.
+/// This envelope is independent of capture and never retains audio samples.
+struct FlowBarEnvelope {
+    private(set) var smoothed = 0.0
+    static let floorHeights = (0..<10).map { index in
+        max(1.0, 2 * (1 - pow(Double(index)-4.5,2)/48))
     }
-    mutating func clear(){heights=Array(repeating:0.0,count:11);samples=heights}
+
+    mutating func advance(_ level: Double, time: TimeInterval) -> [Double] {
+        let input = level.isFinite ? max(0,min(1,level)) : 0
+        smoothed = floor(100 * (0.85*smoothed + 0.15*input))/100
+        let scale = max(1, 5*smoothed)
+        let anchors = [(0.0,1.0),(0.2,1.2),(0.4,1.5),(0.8,1.1),(0.9,1.3),(1.0,1.0)]
+        return (0..<10).map { index in
+            let offset = index < 5 ? index : index-10
+            let phase = time-Double(offset)*0.1
+            let position = phase-floor(phase)
+            var wave = 1.0
+            for i in 1..<anchors.count where position <= anchors[i].0 {
+                let (start,a)=anchors[i-1], (end,b)=anchors[i]
+                let t=(position-start)/(end-start)
+                wave=a+(b-a)*t*t*(3-2*t)
+                break
+            }
+            let taper=1-pow(Double(index)-4.5,2)/48
+            return max(1,2*taper*scale*wave)
+        }
+    }
+
+    mutating func clear() { smoothed=0 }
 }
