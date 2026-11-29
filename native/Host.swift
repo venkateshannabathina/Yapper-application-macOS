@@ -30,6 +30,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let self, let model=self.model else { return }
         let duration = self.recordingStart.map { Int((self.recordingEnd ?? Date()).timeIntervalSince($0) * 1000) } ?? 0
         let result=model.recordTranscript(raw,duration:duration)
+        self.voice.rememberTranscript(result.text)
         // Native views and the speech engine share one model. No JS bridge.
         if self.wasActiveAtRelease && NSApp.isActive {
             if self.pageAtRelease == .scratchpad && model.insertIntoNote(result.text,target:self.noteAtRelease) {
@@ -44,14 +45,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let supportRoot=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
-        let newSupport=supportRoot.appendingPathComponent("Yapper"),legacySupport=supportRoot.appendingPathComponent("FlowDesk")
-        // Preserve existing history and user shortcuts without copying or deleting their profile.
-        let fm=FileManager.default
-        let support = !fm.fileExists(atPath:newSupport.appendingPathComponent("profile.json").path) && fm.fileExists(atPath:legacySupport.appendingPathComponent("profile.json").path) ? legacySupport : newSupport
+        // The installed product starts with its own clean profile. The old
+        // FlowDesk prototype's data remains untouched in its original folder.
+        let support=supportRoot.appendingPathComponent("Yapper")
         let env=ProcessInfo.processInfo.environment
         if check && env["FLOWDESK_DATA_DIR"]==nil {FileHandle.standardError.write(Data("Set FLOWDESK_DATA_DIR to an isolated test directory.\n".utf8));exit(2)}
         let disk=DiskState(folder:env["FLOWDESK_DATA_DIR"].map{URL(fileURLWithPath:$0)} ?? support)
         model=FlowModel(store:ProfileStore(disk:disk))
+        if let latest=model.history.first {voice.rememberTranscript(latest.text)}
         if check {
             guard model.profileError==nil else{print("FAIL native profile");exit(1)}
             if model.history.contains(where:{$0.text=="Hello from FlowDesk."}){
@@ -86,10 +87,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.contentView=hosting
         for button in [NSWindow.ButtonType.closeButton,.miniaturizeButton,.zoomButton] {window.standardWindowButton(button)?.isHidden=false}
         window.delegate=self;window.isReleasedWhenClosed=false;window.center()
-        window.setFrameAutosaveName("FlowDesk.Portrait")
+        window.setFrameAutosaveName("Yapper.Portrait")
         menus();ready=true;model.refreshPermissions()
         if model.profileError == nil {
-            if model.settings["onboardingSeen"] as? Bool != true && model.history.isEmpty {
+            if !model.onboardingCompleted {
                 let saved=model.settings["onboardingStage"] as? String ?? ""
                 model.beginOnboarding(at:OnboardingStep(rawValue:saved) ?? (saved == "learn" ? .permissions : .welcome))
             } else if !model.permissionsReady {
@@ -122,13 +123,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {showHome();return true}
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
     func applicationDidBecomeActive(_ notification:Notification) {if ready && !check{model.refreshPermissions();syncVoice()}}
-    func applicationWillTerminate(_ notification:Notification) {if ready{_ = model.saveDraft()}}
+    func applicationWillTerminate(_ notification:Notification) {TextDelivery.restorePendingClipboard();if ready{_ = model.saveDraft()}}
+    @objc func copyLastTranscript() {voice.copyLastTranscript()}
+    @objc func testInsertion() {voice.testInsertion();model.notify("Focus an empty text field now")}
     func menus() {
         let bar=NSMenu(),app=NSMenu()
         let root=NSMenuItem();root.submenu=app;bar.addItem(root)
         app.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",").target=self
         app.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         app.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
+        app.addItem(withTitle:"Copy last transcript",action:#selector(copyLastTranscript),keyEquivalent:"").target=self
+        app.addItem(withTitle:"Test insertion…",action:#selector(testInsertion),keyEquivalent:"").target=self
         app.addItem(.separator());app.addItem(withTitle:"Quit Yapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let edit=NSMenu(title:"Edit")
         for (title,selector,key) in [("Undo","undo:","z"),("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")] {
@@ -143,6 +148,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"Copy last transcript",action:#selector(copyLastTranscript),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"Test insertion…",action:#selector(testInsertion),keyEquivalent:"").target=self
         menu.addItem(.separator());menu.addItem(withTitle:"Quit Yapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         tray.menu=menu;status=tray
     }

@@ -83,22 +83,25 @@ final class FlowModel: ObservableObject {
         AVCaptureDevice.authorizationStatus(for:.audio) == .authorized &&
         SFSpeechRecognizer.authorizationStatus() == .authorized && accessibility && inputMonitoring
     }
+    // Start the shipping onboarding once, independently of prototype setup.
+    // Existing transcript history is never reset when the onboarding version changes.
+    var onboardingCompleted:Bool { (settings["onboardingVersion"] as? Int ?? 0) >= 1 }
 
     func beginOnboarding(at step:OnboardingStep = .welcome) {
         guard !recording,!waiting else{return}
         onboardingStep=step;onboardingOpen=true
-        if settings["onboardingSeen"] as? Bool != true {setSetting("onboardingStage",step.rawValue)}
+        if !onboardingCompleted {setSetting("onboardingStage",step.rawValue)}
         else {onConfig()}
     }
     func moveOnboarding(to step:OnboardingStep) {
         guard !recording,!waiting else{return};onboardingStep=step
-        if settings["onboardingSeen"] as? Bool != true {setSetting("onboardingStage",step.rawValue)}
+        if !onboardingCompleted {setSetting("onboardingStage",step.rawValue)}
     }
     func finishOnboarding() {
         guard onboardingOpen,onboardingStep == .permissions,!recording,!waiting else{return}
         refreshPermissions()
         guard permissionsReady else{return}
-        guard change({p in var s=p["settings"] as? [String:Any] ?? [:];s["onboardingSeen"]=true;s.removeValue(forKey:"onboardingStage");p["settings"]=s}) else{return}
+        guard change({p in var s=p["settings"] as? [String:Any] ?? [:];s["onboardingSeen"]=true;s["onboardingVersion"]=1;s.removeValue(forKey:"onboardingStage");p["settings"]=s}) else{return}
         onboardingOpen=false;go(.dictate);onConfig()
     }
 

@@ -8,6 +8,8 @@ An original macOS voice-dictation application inspired by the public desktop exp
 
 Requires macOS 14 or later. Quit any old FlowDesk instance, then open `build/Yapper.app` or double-click `run.command`. The launcher uses an existing signed app without rebuilding; a source checkout builds it first. New users should use a notarized release and keep the app in Applications.
 
+The installer is generated with `sh package-dmg.sh`. Open the resulting `Yapper.dmg`, drag Yapper to Applications, eject the disk image, and launch Yapper from Applications. The image contains only the signed app and the Applications shortcut, not source files or a saved profile.
+
 For development, `./build.sh` compiles the app for the host architecture and signs it with the single available Apple Development certificate. If multiple are installed, set `YAPPER_SIGN_IDENTITY` to the intended signing identity. Keep the bundle identifier `studio.yapper.local` and certificate consistent across updates; changing either can require renewed permission grants. `YAPPER_ALLOW_ADHOC=1` is an explicit temporary local fallback only.
 
 For distribution outside the App Store, obtain a Developer ID Application certificate, then run `YAPPER_RELEASE=1 ./build.sh` (with `YAPPER_SIGN_IDENTITY` if needed). This mode uses Hardened Runtime, a secure timestamp and the audio-input entitlement. Submit the resulting app archive to Apple's notary service, staple the ticket to the app, verify it with Gatekeeper, and distribute that verified app. Development-signed builds are not notarized public releases.
@@ -18,7 +20,7 @@ For distribution outside the App Store, obtain a Developer ID Application certif
 - Native, multi-resolution Dock icon generated from the editable Fn keycap SVG during each build.
 - White rounded portrait frame, macOS traffic lights, serif transcripts, a six-dot history scroll control with no duplicate native scrollbar, a curved bottom-right resize grip that preserves the 8:11 ratio, and a small shortcut hint.
 - Dictate opens directly to history with a single copy action per transcript. No search, account, greeting, name, metrics or promotional card.
-- Native speech recognition, editable push-to-talk and hands-free shortcuts (defaults Control + Option + D and Control + Option + Shift + D), Escape cancellation, recording indicator, and Accessibility text insertion when permitted.
+- Native speech recognition, editable push-to-talk and hands-free shortcuts (defaults Fn and Control + Option + Shift + D), Escape cancellation, recording indicator, and Accessibility text insertion when permitted.
 - Settings → Shortcuts → Change opens a native editor with up to four key bindings per mode, Fn alone support, validation, reset, and local persistence.
 - Native floating recording bar with resting dots, audio-driven waveform, processing animation, hands-free controls, and draggable edge docking. See `RECORDING_BAR.md`.
 - Existing local vocabulary and style data remain compatible with the native formatter, but their separate screens are no longer exposed.
@@ -41,7 +43,7 @@ Data flow: microphone → Apple Speech → transcript formatting → history (if
 
 See `SYSTEM_WIDE_DICTATION.md` for the reference findings, architecture and cross-app acceptance tests. The shortcuts editor supports Fn alone.
 
-New profile data is stored in `~/Library/Application Support/Yapper/profile.json`. Existing FlowDesk profiles continue to use their original location if there is no Yapper profile, preserving history without deleting or copying anything. The app does not read or modify a Wispr profile.
+Installed Yapper stores its own profile in `~/Library/Application Support/Yapper/profile.json`. It does not import prototype FlowDesk history or settings. The old FlowDesk profile remains untouched, and subsequent Yapper launches preserve the installed app's own history. The app does not read or modify a Wispr profile.
 
 ## Tests
 

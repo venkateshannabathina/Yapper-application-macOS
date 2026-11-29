@@ -1,121 +1,241 @@
 import AppKit
 import ApplicationServices
 import Carbon
+import os
 
-/// Accessibility is used only during an explicitly initiated dictation. No
-/// field contents, window titles, or surrounding text are collected.
-struct TextDelivery {
+/// User-initiated insertion only. No field text, window titles, or credentials are read.
+enum TextDelivery {
+    enum Result { case confirmed, dispatched, unavailable }
+    enum FieldKind: Equatable { case editable, opaque, rejected }
     struct Target {
         let pid: pid_t
-        let element: AXUIElement
+        let window: AXUIElement?
+        let windowNumber: CGWindowID?
+        let element: AXUIElement?
         let selection: CFRange?
-        let directWrite: Bool
-        let prefersPaste: Bool
+        let role: String
+        let identifier: String?
+        let frame: CGRect?
+        let kind: FieldKind
     }
 
-    private static func string(_ element: AXUIElement, _ attribute: CFString) -> String? {
+    private static let log = Logger(subsystem: "studio.yapper.local", category: "TextDelivery")
+    static let maximumClipboardHold: TimeInterval = 7
+    private static var lease: PasteLease?
+
+    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else { return nil }
-        return value as? String
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
     }
-
+    private static func element(_ root: AXUIElement, _ name: String) -> AXUIElement? {
+        guard let value = attribute(root, name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
     private static func selection(_ element: AXUIElement) -> CFRange? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
-              let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-        let axValue = value as! AXValue
+        guard let value = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var range = CFRange()
-        return AXValueGetValue(axValue, .cfRange, &range) ? range : nil
+        return AXValueGetValue(value as! AXValue, .cfRange, &range) ? range : nil
+    }
+    private static func settable(_ element: AXUIElement, _ key: String) -> Bool {
+        var writable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, key as CFString, &writable) == .success && writable.boolValue
+    }
+    private static func isElectron(_ app: NSRunningApplication) -> Bool {
+        guard let bundle = app.bundleURL else { return false }
+        return FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+    }
+    // Only numeric window metadata; no screenshots, titles or other contents.
+    private static func foregroundWindowNumber(_ pid: pid_t) -> CGWindowID? {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        return windows.first(where: { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 }).flatMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
+    }
+    private static func focusedElement(_ root: AXUIElement, pid: pid_t) -> AXUIElement? {
+        if let field = element(root, kAXFocusedUIElementAttribute) { return field }
+        // Some native/WebKit hosts expose focus through the system-wide element
+        // even when the application-level query is empty. Reject another PID.
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.22)
+        guard let field = element(system, kAXFocusedUIElementAttribute) else { return nil }
+        var fieldPID: pid_t = 0
+        return AXUIElementGetPid(field, &fieldPID) == .success && fieldPID == pid ? field : nil
+    }
+    private static func bounds(_ focused: AXUIElement) -> CGRect? {
+        guard let p = attribute(focused, kAXPositionAttribute), CFGetTypeID(p) == AXValueGetTypeID(),
+              let s = attribute(focused, kAXSizeAttribute), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(p as! AXValue, .cgPoint, &point), AXValueGetValue(s as! AXValue, .cgSize, &size), size.width > 0, size.height > 0 else { return nil }
+        return CGRect(origin: point, size: size)
     }
 
-    static func capture() -> Target? {
+    // Testable without accessibility permission or microphone input.
+    static func classify(role: String, subrole: String, enabled: Bool?, explicitlyEditable: Bool?, direct: Bool, hasSelection: Bool, valueWritable: Bool, hasWindow: Bool) -> FieldKind {
+        if enabled == false || subrole == kAXSecureTextFieldSubrole || role.localizedCaseInsensitiveContains("secure") || subrole.localizedCaseInsensitiveContains("secure") { return .rejected }
+        let textRole = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField", "AXTextEntryArea"].contains(role)
+        if textRole && explicitlyEditable == false { return .rejected }
+        if ["AXButton", "AXLink", "AXMenu", "AXMenuItem", "AXStaticText", "AXImage", "AXToolbar", "AXRadioButton", "AXCheckBox", "AXSlider", "AXPopUpButton", "AXSwitch"].contains(role) { return .rejected }
+        if direct || explicitlyEditable == true || (textRole && (hasSelection || valueWritable)) { return .editable }
+        // A custom editor can expose only a container or no AX node at all.
+        // The explicit dictation gesture + unchanged known window is the
+        // fallback, independently of Electron, AppKit, SwiftUI or WebKit.
+        let opaque = role.isEmpty || ["AXWindow", "AXWebArea", "AXGroup", "AXUnknown", "AXScrollArea", "AXSplitGroup", "AXLayoutArea", "AXApplication"].contains(role) || textRole
+        return hasWindow && opaque ? .opaque : .rejected
+    }
+
+    static func capture(requestElectronAX: Bool = true) -> Target? {
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
               let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
         let root = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(root, 0.35)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &value) == .success,
-              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        let element = value as! AXUIElement
-        AXUIElementSetMessagingTimeout(element, 0.35)
-        let role = string(element, kAXRoleAttribute as CFString) ?? ""
-        let subrole = string(element, kAXSubroleAttribute as CFString) ?? ""
-        guard subrole != kAXSecureTextFieldSubrole, !role.localizedCaseInsensitiveContains("secure") else { return nil }
-        var writable = DarwinBoolean(false)
-        let direct = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &writable) == .success && writable.boolValue
-        let range = selection(element)
-        // A browser/Electron contenteditable may expose an editable text area
-        // but reject AXSelectedText writes. Permit the standard paste path.
-        let textRole = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role)
-        var valueWritable = DarwinBoolean(false)
-        let editableValue = AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &valueWritable) == .success && valueWritable.boolValue
-        var enabled: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &enabled) == .success,
-           (enabled as? Bool) == false { return nil }
-        guard direct || (textRole && (range != nil || editableValue)) else { return nil }
-        return Target(pid: app.processIdentifier, element: element, selection: range,
-                      directWrite: direct, prefersPaste: role == kAXTextAreaRole)
+        AXUIElementSetMessagingTimeout(root, 0.22)
+        let electron = isElectron(app)
+        var field = focusedElement(root, pid: app.processIdentifier)
+        let window = element(root, kAXFocusedWindowAttribute) ?? element(root, kAXMainWindowAttribute)
+        let number = foregroundWindowNumber(app.processIdentifier)
+        func inspect(_ focused: AXUIElement?) -> Target? {
+            if let focused { AXUIElementSetMessagingTimeout(focused, 0.22) }
+            let role = focused.flatMap { attribute($0, kAXRoleAttribute) as? String } ?? ""
+            let subrole = focused.flatMap { attribute($0, kAXSubroleAttribute) as? String } ?? ""
+            let enabled = focused.flatMap { attribute($0, kAXEnabledAttribute) as? Bool }
+            let editable = focused.flatMap { attribute($0, "AXEditable") as? Bool }
+            let direct = focused.map { settable($0, kAXSelectedTextAttribute) } ?? false
+            let range = focused.flatMap { selection($0) }
+            let valueWritable = focused.map { settable($0, kAXValueAttribute) } ?? false
+            let kind = classify(role: role, subrole: subrole, enabled: enabled, explicitlyEditable: editable, direct: direct, hasSelection: range != nil, valueWritable: valueWritable, hasWindow: window != nil || number != nil)
+            guard kind != .rejected else { return nil }
+            let identifier = focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String }.flatMap { $0.isEmpty ? nil : $0 }
+            return Target(pid: app.processIdentifier, window: window, windowNumber: number, element: focused, selection: range, role: role, identifier: identifier, frame: focused.flatMap { bounds($0) }, kind: kind)
+        }
+        let initial = inspect(field)
+        // Electron's documented accessibility-support request. Existing user
+        // permission is required; never request it on a known secure field.
+        if requestElectronAX, electron, (field == nil || initial?.kind == .opaque),
+           NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
+           !IsSecureEventInputEnabled() {
+            _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+            field = focusedElement(root, pid: app.processIdentifier)
+            return inspect(field)
+        }
+        return initial
     }
 
-    private static func stillFocused(_ target: Target) -> Bool {
-        guard let current = capture(), current.pid == target.pid, CFEqual(current.element, target.element) else { return false }
-        if let old = target.selection, let now = current.selection {
-            return old.location == now.location && old.length == now.length
+    private static func equal(_ a: AXUIElement?, _ b: AXUIElement?) -> Bool {
+        guard let a, let b else { return false }; return CFEqual(a, b)
+    }
+    private static func sameWindow(_ a: Target, _ b: Target) -> Bool {
+        if let x = a.windowNumber, let y = b.windowNumber { return x == y }
+        return equal(a.window, b.window)
+    }
+    private static func sameField(_ a: Target, _ b: Target) -> Bool {
+        if equal(a.element, b.element) { return true }
+        guard a.role == b.role, sameWindow(a, b) else { return false }
+        if let x = a.identifier, let y = b.identifier { return x == y }
+        if let x = a.frame, let y = b.frame {
+            return abs(x.minX-y.minX) < 2 && abs(x.minY-y.minY) < 2 && abs(x.width-y.width) < 2 && abs(x.height-y.height) < 2
         }
-        return target.selection == nil || current.selection != nil
+        return false
+    }
+    private static func sameDestination(_ original: Target, _ now: Target, compareSelection: Bool) -> Bool {
+        guard original.pid == now.pid else { return false }
+        if original.window != nil || original.windowNumber != nil {
+            guard sameWindow(original, now) else { return false }
+        }
+        if original.kind == .editable, now.kind == .editable {
+            guard sameField(original, now) else { return false }
+            if compareSelection, let old = original.selection, let new = now.selection {
+                guard old.location == new.location, old.length == new.length else { return false }
+            }
+        } else {
+            // An opaque editor may re-render or gain a real AX node between
+            // activation and release. The window must still be the same.
+            guard sameWindow(original, now) else { return false }
+            // Some custom controls temporarily lose their editable AX node.
+            // The opaque fallback remains restricted to the same window, and
+            // explicitly non-editable/secure controls never reach this point.
+        }
+        return true
+    }
+    /// Lock on activation and reconcile at release. Never retarget a known field.
+    static func atRelease(_ start: Target?) -> Target? {
+        guard let start, let current = capture(), sameDestination(start, current, compareSelection: true) else { return nil }
+        return current
+    }
+    private static func stillFocused(_ t: Target) -> Bool {
+        guard let current = capture(requestElectronAX: false) else { return false }
+        return sameDestination(t, current, compareSelection: true)
     }
 
-    /// Exactly one insertion strategy can report success. Never retry after a
-    /// paste event was dispatched, because the receiving app may process it later.
-    static func insert(_ text: String, into target: Target?, completion: @escaping (Bool) -> Void) {
-        guard let target, !text.isEmpty, stillFocused(target) else { completion(false); return }
-        if !target.prefersPaste && target.directWrite {
-            let result = AXUIElementSetAttributeValue(target.element, kAXSelectedTextAttribute as CFString, text as CFString)
-            if result == .success { completion(true); return }
-            // A timeout is ambiguous: the app might have applied the edit.
-            if result == .cannotComplete { completion(false); return }
-        }
-        let board = NSPasteboard.general
-        // Keep the entire previous clipboard, not just its plain-text form.
-        // Do not overwrite an unreadable or unusually large clipboard.
-        guard let snapshot = ClipboardSnapshot(board), stillFocused(target),
-              let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else {
-            if target.prefersPaste && target.directWrite && stillFocused(target) {
-                completion(AXUIElementSetAttributeValue(target.element, kAXSelectedTextAttribute as CFString, text as CFString) == .success)
-            } else { completion(false) }
+    static func insert(_ text: String, into target: Target?, completion: @escaping (Result) -> Void) {
+        guard let target, !text.isEmpty, stillFocused(target) else { log.info("Destination unavailable"); completion(.unavailable); return }
+        // Use the application's native Paste action for every framework. AX
+        // selected-text writes can claim success without updating rich editors.
+        paste(text, target: target, deadline: Date().addingTimeInterval(maximumClipboardHold + 1), completion: completion)
+    }
+
+    private static func modifiersReleased() -> Bool {
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        return flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]).isEmpty
+    }
+    private static func paste(_ text: String, target: Target, deadline: Date, completion: @escaping (Result) -> Void) {
+        guard stillFocused(target), Date() < deadline, CGPreflightPostEventAccess() else { completion(.unavailable); return }
+        // Don't overwrite an earlier in-flight paste. Serialize clipboard leases.
+        if let current = lease, NSPasteboard.general.changeCount != current.ownChange { finish(current, restore: false) }
+        if lease != nil || !modifiersReleased() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { paste(text, target: target, deadline: deadline, completion: completion) }
             return
         }
-        guard stillFocused(target), board.changeCount == snapshot.changeCount else { completion(false); return }
+        let board = NSPasteboard.general
+        guard let snapshot = ClipboardSnapshot(board), stillFocused(target), board.changeCount == snapshot.changeCount,
+              let source = CGEventSource(stateID: .privateState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { completion(.unavailable); return }
         board.clearContents()
-        guard board.setString(text, forType: .string) else { snapshot.restore(board); completion(false); return }
-        let ownChange = board.changeCount
-        // Avoid accidentally pasting into another app if focus changed while
-        // preparing the clipboard. Send only Command-V, never Return.
-        guard stillFocused(target) else { if board.changeCount == ownChange { snapshot.restore(board) }; completion(false); return }
+        guard board.setString(text, forType: .string) else { snapshot.restore(board); completion(.unavailable); return }
+        let own = board.changeCount
+        guard stillFocused(target) else { if board.changeCount == own { snapshot.restore(board) }; completion(.unavailable); return }
         down.flags = .maskCommand; up.flags = .maskCommand
+        let pending = PasteLease(snapshot: snapshot, ownChange: own, target: target)
+        lease = pending
+        // Exactly one paste pair to the captured foreground process. No Return.
         down.postToPid(target.pid); up.postToPid(target.pid)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
-            // A user/app clipboard change takes precedence over restoration.
-            if board.changeCount == ownChange { snapshot.restore(board) }
-            // If the app exposes the selection and it has not moved at all,
-            // the keyboard event may have been rejected. Offer manual copy.
-            // Never issue a second paste automatically.
-            if let original = target.selection, let current = capture(),
-               current.pid == target.pid, CFEqual(current.element, target.element), let after = current.selection,
-               original.location == after.location && original.length == after.length {
-                completion(false); return
+        log.info("Paste dispatched; clipboard lease started")
+        poll(pending)
+        // Dispatch does not prove that the renderer processed the event yet.
+        completion(.dispatched)
+    }
+
+    private static func poll(_ pending: PasteLease) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            guard lease === pending else { return }
+            if NSPasteboard.general.changeCount != pending.ownChange { finish(pending, restore: false); return }
+            if let original = pending.target.selection, let now = capture(requestElectronAX: false),
+               sameDestination(pending.target, now, compareSelection: false), let after = now.selection,
+               original.location != after.location || original.length != after.length {
+                log.info("Paste confirmed by selection change"); finish(pending, restore: true); return
             }
-            completion(true)
+            if Date().timeIntervalSince(pending.started) >= maximumClipboardHold { finish(pending, restore: true); return }
+            poll(pending)
         }
+    }
+    private static func finish(_ pending: PasteLease, restore: Bool) {
+        guard lease === pending else { return }
+        lease = nil
+        let board = NSPasteboard.general
+        if restore, board.changeCount == pending.ownChange { pending.snapshot.restore(board) }
+    }
+    static func restorePendingClipboard() { if let pending = lease { finish(pending, restore: true) } }
+
+    private final class PasteLease {
+        let snapshot: ClipboardSnapshot
+        let ownChange: Int
+        let target: Target
+        let started = Date()
+        init(snapshot: ClipboardSnapshot, ownChange: Int, target: Target) { self.snapshot = snapshot; self.ownChange = ownChange; self.target = target }
     }
 }
 
 private struct ClipboardSnapshot {
     let changeCount: Int
     let items: [NSPasteboardItem]
-
     init?(_ board: NSPasteboard) {
         changeCount = board.changeCount
         var copies: [NSPasteboardItem] = []
@@ -132,7 +252,6 @@ private struct ClipboardSnapshot {
         guard board.changeCount == changeCount else { return nil }
         items = copies
     }
-
     func restore(_ board: NSPasteboard) {
         board.clearContents()
         if !items.isEmpty { _ = board.writeObjects(items) }

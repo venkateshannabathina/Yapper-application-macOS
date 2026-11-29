@@ -50,14 +50,14 @@ struct ShortcutBinding: Hashable {
 
 struct ShortcutConfiguration: Equatable {
     var hold:[ShortcutBinding];var handsFree:[ShortcutBinding]
-    static let defaults=ShortcutConfiguration(hold:[ShortcutBinding(keyCode:UInt32(kVK_ANSI_D),modifiers:UInt32(controlKey|optionKey),name:"D")],handsFree:[ShortcutBinding(keyCode:UInt32(kVK_ANSI_D),modifiers:UInt32(controlKey|optionKey|shiftKey),name:"D")])
+    static let defaults=ShortcutConfiguration(hold:[.fn],handsFree:[ShortcutBinding(keyCode:UInt32(kVK_ANSI_D),modifiers:UInt32(controlKey|optionKey|shiftKey),name:"D")])
     init(hold:[ShortcutBinding],handsFree:[ShortcutBinding]){self.hold=hold;self.handsFree=handsFree}
     init(settings:[String:Any]){
         if let raw=settings["shortcuts"] as? [String:Any],let h=raw["hold"] as? [[String:Any]],let f=raw["handsFree"] as? [[String:Any]] {
             let candidate=ShortcutConfiguration(hold:h.compactMap(ShortcutBinding.init),handsFree:f.compactMap(ShortcutBinding.init))
             if candidate.validationError==nil && candidate.hold.count==h.count && candidate.handsFree.count==f.count {self=candidate;return}
         }
-        self=Self.defaults;if settings["functionKey"] as? Bool == true {hold.append(.fn)}
+        self=Self.defaults;if settings["functionKey"] as? Bool == true && !hold.contains(.fn) {hold.append(.fn)}
     }
     var json:[String:Any]{["hold":hold.map(\.json),"handsFree":handsFree.map(\.json)]}
     subscript(role:ShortcutRole)->[ShortcutBinding]{get{role == .hold ? hold:handsFree}set{if role == .hold{hold=newValue}else{handsFree=newValue}}}
@@ -82,7 +82,9 @@ final class GlobalShortcutRouter {
     private static let signature:OSType=0x46444B31
     private static let escapeID:UInt32=2
     private static let fnID:UInt32=3
+    private static let recoverID:UInt32=4
     var onHoldDown:()->Bool={false};var onHoldUp:()->Void={};var onToggle:()->Void={};var onCancel:()->Void={}
+    var onRecover:()->Void={}
     deinit{clear();releaseEscape();if let handler{RemoveEventHandler(handler)}}
     private func installHandler()->Bool{
         if handler != nil{return true}
@@ -107,6 +109,13 @@ final class GlobalShortcutRouter {
             guard result==noErr,let ref else {clear();suspended=true;return "\(binding.display) is unavailable. It may be used by another app or macOS."}
             refs[id]=ref;roles[id]=role;id+=1
         }}
+        // If another app or an existing binding owns the recovery chord,
+        // leave that binding intact and keep ordinary dictation working.
+        let recoveryCode=UInt32(kVK_ANSI_V), recoveryModifiers=UInt32(controlKey|cmdKey)
+        if !(next.hold+next.handsFree).contains(where:{$0.keyCode==recoveryCode && $0.modifiers==recoveryModifiers}) {
+            var recovery:EventHotKeyRef?
+            if RegisterEventHotKey(recoveryCode,recoveryModifiers,EventHotKeyID(signature:Self.signature,id:Self.recoverID),GetApplicationEventTarget(),0,&recovery)==noErr, let recovery {refs[Self.recoverID]=recovery}
+        }
         config=next;refreshPermissions();return nil
     }
     func refreshPermissions(){
@@ -118,6 +127,7 @@ final class GlobalShortcutRouter {
     private func receiveFn(_ event:NSEvent){guard event.keyCode==UInt16(kVK_Function) else{return};receive(Self.fnID,down:event.modifierFlags.contains(.function))}
     private func receive(_ id:UInt32,down:Bool){
         if id==Self.escapeID {if down{onCancel()};return}
+        if id==Self.recoverID {if !suspended && !down{onRecover()};return}
         guard !suspended,let role=roles[id] else{return}
         if down {guard pressed.insert(id).inserted else{return};if role == .hold {if activeHold==nil,onHoldDown(){activeHold=id}}else{onToggle()}}
         else {pressed.remove(id);if activeHold==id{activeHold=nil;onHoldUp()}}

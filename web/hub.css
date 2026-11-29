@@ -1,0 +1,69 @@
+.hub-page {
+  --hub-ink:#171717;--hub-muted:#858585;--hub-line:#ededed;
+  color:var(--hub-ink);box-sizing:border-box;min-height:100%;padding:22px 24px 32px;
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+}
+.hub-page *, .hub-page *::before, .hub-page *::after{box-sizing:border-box}
+.hub-page button,.hub-page input,.hub-page select{font:inherit;color:inherit}
+.hub-page button{cursor:pointer}.hub-page button:disabled{cursor:default;opacity:.45}
+.hub-page [hidden]{display:none!important}
+.hub-page button:focus-visible,.hub-page input:focus-visible,.hub-page select:focus-visible{outline:2px solid #777;outline-offset:2px}
+.hub-page h1,.hub-page h2,.hub-page h3,.hub-page p{margin:0}
+.hub-page h1{font-size:25px;line-height:1.2;font-weight:630;letter-spacing:-.8px}
+.hub-page svg{flex-shrink:0;display:inline-block;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.hub-activity{display:flex;align-items:center;gap:9px;min-height:40px;margin-bottom:20px}.hub-activity h1{margin-right:auto}
+.hub-recording{display:flex;align-items:center;gap:4px;flex-shrink:0}
+.hub-record{border:0;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;width:37px;height:37px;background:#171717;color:white!important}
+.hub-record:not(:disabled):hover{background:#444}.hub-record svg{width:18px;height:18px}
+.hub-stop-glyph{width:11px;height:11px;border-radius:2px;background:currentColor}
+.hub-cancel{border:0;background:transparent;padding:6px;font-size:12px!important;color:#666!important}
+.hub-status{margin:0 0 13px!important;padding:8px 11px;background:#f7f7f7;border-radius:8px;font-size:12px;overflow-wrap:anywhere}.hub-status.hub-error{color:#a1382c}
+.hub-search,.hub-input,.hub-select{border:1px solid #e2e2e2;border-radius:8px;background:#fff;padding:7px 9px;min-height:33px;font-size:12px!important;min-width:0}
+.hub-search{width:min(155px,34%)}
+.hub-icon{display:inline-grid;place-items:center;border:0;background:transparent;width:30px;height:30px;border-radius:8px;color:#737373!important;flex-shrink:0}
+.hub-icon:hover,.hub-icon:focus-visible{background:#f1f1f1;color:#171717!important}
+.hub-date{margin:24px 0 5px!important;color:var(--hub-muted);font-size:11px!important;font-weight:600;letter-spacing:.25px}.hub-date:first-child{margin-top:0!important}
+.hub-group{border-top:1px solid var(--hub-line)}
+.hub-row{position:relative;display:flex;align-items:center;border-bottom:1px solid var(--hub-line);min-height:66px;border-radius:0}
+.hub-row:hover,.hub-row:focus-within{background:#fafafa}
+.hub-entry{flex:1;min-width:0;display:grid;gap:4px;text-align:left;padding:13px 5px 13px 0;background:transparent;border:0;font-size:14px!important;line-height:1.45}
+.hub-entry time{font-size:11px;color:var(--hub-muted);white-space:nowrap}.hub-entry span{white-space:pre-wrap;overflow-wrap:anywhere}
+.hub-actions{position:relative;display:flex;gap:0;margin-right:0;opacity:0}.hub-row:is(:hover,:focus-within) .hub-actions{opacity:1}
+.hub-more{font-size:19px!important;line-height:1}.hub-menu{z-index:3;position:absolute;right:0;top:100%;min-width:150px;padding:4px;border:1px solid #e4e4e4;border-radius:9px;background:#fff;box-shadow:0 7px 24px #00000016}
+.hub-menu button{width:100%;background:transparent;border:none;text-align:left;box-shadow:none}
+.hub-button,.hub-menu button{font-size:12px!important;font-weight:500!important;padding:7px 10px;border-radius:7px;white-space:nowrap}
+.hub-button{border:1px solid #dedede;background:white}.hub-button:hover,.hub-menu button:hover{background:#f4f4f4}
+.hub-empty{min-height:160px;display:grid;align-content:center;justify-items:center;gap:5px;text-align:center;color:#666}.hub-empty svg{width:21px;height:21px;color:#b0b0b0;margin-bottom:3px}.hub-empty strong{font-size:14px;font-weight:550}.hub-empty p{color:#909090;font-size:12px}
+.hub-dialog{max-width:min(370px,90vw);border:1px solid #e6e6e6;border-radius:16px;box-shadow:0 12px 48px #0002;padding:22px;color:var(--hub-ink);background:white}.hub-dialog::backdrop{background:#0003}.hub-dialog h2{font-size:18px;line-height:1.3}.hub-dialog p{font-size:13px;color:#777;margin:9px 0 22px}.hub-footer{display:flex;justify-content:flex-end;gap:6px}.hub-danger{background:#a73f36;color:white!important;border-color:transparent}.hub-danger:hover{background:#90332c}
+.hub-settings-pane{padding:0}.hub-settings-pane h1{margin-bottom:22px}
+.hub-section-label{font-size:11px;font-weight:600;color:#8b8b8b;text-transform:uppercase;letter-spacing:.65px;margin:24px 0 5px!important}
+.hub-pref-row{display:flex;align-items:center;justify-content:space-between;gap:13px;border-top:1px solid var(--hub-line);min-height:58px;padding:13px 0}.hub-pref-row>div{min-width:0}.hub-pref-row strong{font-weight:550;font-size:13px}.hub-pref-row p{margin-top:3px;color:#848484;font-size:11.5px;line-height:1.4}.hub-pref-row select{max-width:48%}
+.hub-page kbd{display:inline-block;border:1px solid #dedede;border-radius:5px;background:#f8f8f8;padding:4px 7px;white-space:nowrap;color:#555;font:500 12px/1.2 -apple-system,sans-serif}
+.hub-switch{border:0;position:relative;flex:0 0 34px;height:20px;border-radius:14px;background:#d2d2d2;transition:background 120ms}.hub-switch:after{content:'';position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:white;transition:transform 120ms}.hub-switch[aria-checked=true]{background:#232323}.hub-switch[aria-checked=true]:after{transform:translateX(14px)}
+@media(max-width:380px){.hub-page{padding:18px 16px}.hub-activity{gap:4px}.hub-actions{opacity:.8}.hub-pref-row{gap:8px}}
+@media(prefers-reduced-motion:reduce){.hub-switch,.hub-switch:after{transition:none}}
+
+/* Paper and type: the approved portrait reference. */
+.hub-page{--hub-ink:#1c1b19;--hub-muted:#928b80;--hub-line:#e9e4db;padding:14px 34px 24px}
+.hub-dictate .hub-activity{position:absolute;right:29px;top:8px;min-height:30px;margin:0;gap:4px;z-index:2}
+.hub-dictate .hub-search{width:155px;background:#faf8f4;border-color:#ddd6cb}
+.hub-dictate .hub-activity>.hub-icon{opacity:.42}.hub-dictate .hub-activity:hover>.hub-icon,.hub-dictate .hub-activity:focus-within>.hub-icon{opacity:1}
+.hub-date{font-size:13px!important;font-weight:500;color:#77736b;letter-spacing:0;margin:26px 0 18px!important}.hub-date:first-child{margin-top:4px!important}
+.hub-group{border:0}
+.hub-row{margin:0 -11px 12px;padding:0 11px;border:0;min-height:0;border-radius:9px;transition:background .18s}
+.hub-row:hover,.hub-row:focus-within{background:#eae6de85}
+.hub-entry{padding:10px 0 14px;gap:6px;line-height:1.5}
+.hub-entry time{color:#969088;font-size:11px;letter-spacing:.2px}
+.hub-entry span{font-family:Georgia,"New York",serif;font-size:16px!important;line-height:1.5;padding-right:8px;color:#1c1b19}
+.hub-actions{position:absolute;right:8px;top:4px;background:#f5f1e9;border-radius:7px;transition:opacity .15s}
+.hub-icon{color:#817b70!important}.hub-icon:hover,.hub-icon:focus-visible{background:#ede8df;color:#1c1b19!important}
+.hub-menu,.hub-dialog{background:#fffefa;border-color:#e7e1d7}.hub-menu{box-shadow:0 7px 24px #28231916}
+.hub-empty{color:#77736b;min-height:150px}.hub-empty p{color:#9d9589}
+.hub-settings-pane h1{font-size:22px;letter-spacing:-.6px;margin:4px 0 24px;font-weight:600}
+.hub-section-label{font-size:10px;letter-spacing:1px;color:#9a948a;margin:22px 0 9px!important}
+.hub-pref-row{border-top:0;border-bottom:1px solid var(--hub-line);min-height:46px;padding:10px 0}
+.hub-pref-row strong{font-weight:500;font-size:13px}.hub-pref-row p{color:#8f887c;font-size:11px}
+.hub-pref-row select{background:transparent;border:0;color:#777064}.hub-pref-row .hub-button{background:transparent;border-color:#e2dcd2}
+.hub-page kbd{border:0;background:#eee9e1;color:#706a60;font-size:12px;padding:5px 8px}
+.hub-switch{background:#d6d0c6}.hub-switch[aria-checked=true]{background:#262522}
+@media(max-width:380px){.hub-page{padding:14px 24px 20px}.hub-dictate .hub-activity{right:20px}.hub-entry span{font-size:14px!important}.hub-row{margin-bottom:4px}.hub-actions{opacity:0}.hub-row:is(:hover,:focus-within) .hub-actions{opacity:1}}

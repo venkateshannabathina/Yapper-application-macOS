@@ -1,0 +1,66 @@
+.cat-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 36px clamp(22px,4vw,52px) 44px;
+  color: #292820;
+  font: 14px/1.45 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+}
+.cat-page *, .cat-page *::before, .cat-page *::after { box-sizing: border-box; }
+.cat-page [hidden] { display: none; }
+.cat-header,.cat-controls,.cat-actions,.cat-tabs,.cat-footer,.cat-row-actions { display: flex; align-items: center; }
+.cat-header,.cat-controls { justify-content: space-between; gap: 14px; }
+.cat-header h1 { font: 400 36px/1.15 Georgia,"Times New Roman",serif; letter-spacing: -1.55px; margin: 0; }
+.cat-intro { margin: 9px 0 30px; color: #6d6c64; }
+.cat-page button,.cat-page input,.cat-page textarea,.cat-page select { font-family: inherit; }
+.cat-button,.cat-icon,.cat-tab,.cat-sort { cursor: pointer; font-size: 13px; }
+.cat-button,.cat-sort { color: #37362f; background: #fff; border: 1px solid #dfded8; border-radius: 8px; }
+.cat-button { padding: 7px 13px; font-weight: 500; line-height: 18px; }
+.cat-button:hover,.cat-sort:hover { background: #f5f4ef; }
+.cat-primary { background: #302f29; color: #fff; border-color: #302f29; }
+.cat-primary:hover { background: #44423a; }
+.cat-danger { background: #8d3130; color: white; border-color: #8d3130; }
+.cat-danger:hover { background: #a44140; }
+.cat-button:disabled { opacity: .39; cursor: default; }
+.cat-button:active:enabled,.cat-icon:active,.cat-tab:active { transform: translateY(1px); }
+.cat-page :focus-visible { outline: 2px solid #7664ae; outline-offset: 2px; }
+.cat-controls { flex-wrap: wrap; border-bottom: 1px solid #e5e4df; padding: 0 0 12px; }
+.cat-tabs { gap: 2px; flex-wrap: wrap; }
+.cat-tab,.cat-icon { border: 0; background: transparent; color: #69685f; }
+.cat-tab { padding: 7px 10px; border-radius: 7px; font-weight: 500; }
+.cat-tab:hover,.cat-icon:hover { background: #f2f1ed; color: #302f29; }
+.cat-tab[aria-selected="true"] { color: #302f29; background: #eeede7; }
+.cat-actions { gap: 4px; }
+.cat-icon { min-width: 30px; height: 30px; border-radius: 6px; font-size: 18px; line-height: 1; }
+.cat-search-icon { font-size: 23px; }
+.cat-sort { height: 29px; max-width: 130px; padding: 0 6px; border-color: transparent; }
+.cat-search { width: clamp(100px,15vw,190px); border: 1px solid #d6d5ce; border-radius: 6px; height: 30px; padding: 0 9px; }
+.cat-list { margin-top: 12px; }
+.cat-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; min-height: 46px; line-height: 1.4; border-bottom: 1px solid #eeede8; cursor: default; }
+.cat-row:hover,.cat-row:focus-within { background: #faf9f6; }
+.cat-row.cat-selected { background: #efebf9; }
+.cat-copy { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 18px; min-width: 0; }
+.cat-name { font-weight: 550; overflow-wrap: anywhere; }
+.cat-value { color: #76746f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.cat-row-actions { flex-shrink: 0; opacity: 0; pointer-events: none; }
+.cat-row:hover .cat-row-actions,.cat-row:focus-within .cat-row-actions { opacity: 1; pointer-events: auto; }
+.cat-empty { min-height: 200px; display: grid; align-content: center; justify-items: center; gap: 11px; }
+.cat-empty h3 { margin: 0; font: 400 22px/1.25 Georgia,serif; letter-spacing: -.5px; }
+.cat-empty p { margin: 0; color: #76746f; }
+.cat-dialog { color: #302f29; width: min(430px,90vw); padding: 25px; border-radius: 15px; border: 1px solid #dad9d2; box-shadow: 0 18px 65px #24211b33; }
+.cat-dialog::backdrop { background: #24211b37; }
+.cat-dialog h2 { font: 400 25px/1.15 Georgia,serif; letter-spacing: -.65px; margin: 0 0 20px; }
+.cat-form,.cat-field { display: flex; flex-direction: column; }
+.cat-form { gap: 14px; }
+.cat-field { gap: 6px; font-weight: 550; font-size: 13px; }
+.cat-field input,.cat-field textarea { font-size: 14px; color: #272620; border: 1px solid #d5d4cc; border-radius: 7px; padding: 9px 10px; font-weight: 400; background: #fff; }
+.cat-field textarea { resize: vertical; }
+.cat-toggle { display: flex; gap: 8px; align-items: center; font-size: 13px; color: #5d5b52; }
+.cat-toggle input { accent-color: #403e36; }
+.cat-footer { gap: 8px; justify-content: flex-end; margin-top: 4px; }
+.cat-error { margin: 0; color: #9b3534; font-size: 13px; }
+.cat-error:empty { display: none; }
+.cat-prompt { margin: 0 0 8px; }
+@media (max-width:750px) {
+  .cat-page { padding: 25px 18px; }
+  .cat-controls { row-gap: 5px; }
+}

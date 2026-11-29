@@ -5,7 +5,8 @@ import Carbon
 import Speech
 
 /// All control methods and callbacks run on the application main queue.
-/// The audio tap hands buffers to Speech and a reduced scalar level to the bar.
+/// The audio tap hands owned buffers to a continuous capture queue and a
+/// reduced scalar level to the bar. Speech tasks can end independently.
 /// Audio never goes to disk here.
 final class Dictation: NSObject {
     var localeIdentifier = "en-US"
@@ -26,9 +27,20 @@ final class Dictation: NSObject {
     private var task: SFSpeechRecognitionTask?
     private var recognizer: SFSpeechRecognizer?
     private var finalDeadline: DispatchWorkItem?
+    private var capture: SpeechSegments?
+    private var pendingChunks: [SpeechSegments.Chunk] = []
+    private var activeChunk: SpeechSegments.Chunk?
+    private var chunkID: UUID?
+    private var chunkAttempt = 0
+    private var currentPartial = ""
+    private var retryPartial = ""
+    private var assembled = ""
+    private var failedChunks = 0
+    private var deliveryWarning = ""
     private var target: TextDelivery.Target?
     private var deliveryID: UUID?
     private var recoveryText = ""
+    private var lastTranscript = ""
     private var recoveryPanel: NSPanel?
     private let meter=AudioLevelMeter()
     private lazy var recordingBar=RecordingBar(meter:meter,primary:{[weak self] in self?.toggleHandsFree()},stop:{[weak self] in self?.stop()},cancel:{[weak self] in self?.cancel()})
@@ -39,6 +51,7 @@ final class Dictation: NSObject {
         router.onHoldUp={ [weak self] in if self?.trigger == .hold{self?.stop()} }
         router.onToggle={ [weak self] in self?.toggleHandsFree() }
         router.onCancel={ [weak self] in self?.cancel() }
+        router.onRecover={ [weak self] in self?.pasteLastTranscript() }
         return router
     }()
 
@@ -63,12 +76,13 @@ final class Dictation: NSObject {
         previewWork?.cancel();previewWork=nil
         recoveryPanel?.orderOut(nil)
         recoveryText = ""
+        deliveryWarning = ""
         recordingBar.suppress(false)
         trigger = source
         let id = UUID()
         generation = id
         phase = .requesting
-        target = nil
+        target = TextDelivery.capture()
         reserveEscape()
         recordingBar.show(.processing)
         onState("requesting", "Checking microphone and speech access…")
@@ -118,19 +132,20 @@ final class Dictation: NSObject {
             fail("No microphone input is available. Select an input in System Settings.")
             return
         }
-        let stream = SFSpeechAudioBufferRecognitionRequest()
-        stream.shouldReportPartialResults = true
-        stream.requiresOnDeviceRecognition = service.supportsOnDeviceRecognition
-        stream.contextualStrings = Array(contextWords.filter { !$0.isEmpty }.prefix(100))
-        stream.taskHint = .dictation
-        if #available(macOS 13.0, *) { stream.addsPunctuation = true }
+        let segments = SpeechSegments()
         engine = audio
         recognizer = service
-        request = stream
+        capture = segments
         meter.reset()
         let levelMeter=meter
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            stream.append(buffer);levelMeter.ingest(buffer)
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            levelMeter.ingest(buffer)
+            if segments.append(buffer) {
+                DispatchQueue.main.async {
+                    guard let self, self.generation == id else { return }
+                    self.drainChunks()
+                }
+            }
         }
         do {
             audio.prepare()
@@ -142,49 +157,122 @@ final class Dictation: NSObject {
         phase = .recording
         showHUD("Listening")
         onState("recording", "Listening…")
+    }
+
+    private func drainChunks() {
+        guard phase == .recording || phase == .processing else { return }
+        if let capture { pendingChunks.append(contentsOf: capture.drain()) }
+        processNextChunk()
+    }
+
+    private func processNextChunk() {
+        guard phase == .recording || phase == .processing, activeChunk == nil else { return }
+        guard !pendingChunks.isEmpty else {
+            if phase == .processing { deliverAssembled() }
+            return
+        }
+        activeChunk = pendingChunks.removeFirst()
+        chunkAttempt = 0
+        currentPartial = ""
+        retryPartial = ""
+        recognizeChunk()
+    }
+
+    private func recognizeChunk() {
+        guard let chunk = activeChunk, let service = recognizer else { return }
+        let id = generation, token = UUID()
+        chunkID = token
+        currentPartial = ""
+        let stream = SFSpeechAudioBufferRecognitionRequest()
+        stream.shouldReportPartialResults = true
+        stream.requiresOnDeviceRecognition = service.supportsOnDeviceRecognition
+        stream.contextualStrings = Array(contextWords.filter { !$0.isEmpty }.prefix(100))
+        stream.taskHint = .dictation
+        if #available(macOS 13.0, *) { stream.addsPunctuation = true }
+        request = stream
         task = service.recognitionTask(with: stream) { [weak self] result, error in
             DispatchQueue.main.async {
-                guard let self, self.generation == id else { return }
-                let text = result?.bestTranscription.formattedString ?? ""
-                if result?.isFinal == true {
-                    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                        self.fail("No speech was recognized. Try again.")
-                        return
-                    }
+                guard let self, self.generation == id, self.chunkID == token else { return }
+                if let text = result?.bestTranscription.formattedString, !text.isEmpty {
+                    self.currentPartial = text
                     if self.phase == .recording {
-                        self.target = TextDelivery.capture()
-                        self.onState("processing", "Processing…")
+                        let joined = SegmentTranscript.merge(self.assembled, text, overlapping: chunk.overlap > 0)
+                        self.onState("recording", joined)
                     }
-                    self.resetSession()
-                    self.phase = .delivering
-                    self.deliveryID = id
-                    self.showHUD("Processing")
-                    self.onFinal(text, id)
+                }
+                if result?.isFinal == true {
+                    self.completeChunk(error: nil)
                 } else if let error {
-                    self.fail("Speech recognition stopped. " + error.localizedDescription)
-                } else if self.phase == .recording, !text.isEmpty {
-                    self.onState("recording", text)
+                    self.completeChunk(error: error)
                 }
             }
         }
+        // Existing PCM can be fed as fast as Speech accepts it. The next
+        // microphone chunk continues recording even while this task decodes.
+        for piece in chunk.pieces { stream.append(piece.buffer) }
+        stream.endAudio()
+        let deadline = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == id, self.chunkID == token else { return }
+            self.completeChunk(error: NSError(domain: "Yapper.Speech", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "A speech segment timed out"]))
+        }
+        finalDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 35, execute: deadline)
+    }
+
+    private func completeChunk(error: Error?) {
+        guard let chunk = activeChunk else { return }
+        // Invalidate this callback before cancelling or starting the next task.
+        chunkID = nil
+        finalDeadline?.cancel(); finalDeadline = nil
+        task?.cancel(); task = nil; request = nil
+        let partial = currentPartial.trimmingCharacters(in: .whitespacesAndNewlines)
+        if error != nil && chunk.meaningful && chunkAttempt == 0 {
+            retryPartial = partial
+            chunkAttempt = 1
+            recognizeChunk()
+            return
+        }
+        let text = partial.isEmpty || (error != nil && retryPartial.count > partial.count) ? retryPartial : partial
+        if !text.isEmpty {
+            assembled = SegmentTranscript.merge(assembled, text, overlapping: chunk.overlap > 0)
+        }
+        if chunk.meaningful && (error != nil || text.isEmpty) { failedChunks += 1 }
+        activeChunk = nil
+        currentPartial = ""; retryPartial = ""
+        if phase == .recording && !assembled.isEmpty { onState("recording", assembled) }
+        processNextChunk()
+    }
+
+    private func deliverAssembled() {
+        guard phase == .processing else { return }
+        let text = assembled
+        let id = generation
+        let missing = failedChunks
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            fail("No speech was recognized. Try again.")
+            return
+        }
+        resetSession()
+        if missing > 0 {
+            deliveryWarning = "Some audio could not be recognized. The available transcript was saved."
+        }
+        phase = .delivering
+        deliveryID = id
+        showHUD("Processing")
+        onFinal(text, id)
     }
 
     func stop() {
         if phase == .requesting { cancel(); return }
         guard phase == .recording else { return }
         phase = .processing
-        target = TextDelivery.capture()
+        target = TextDelivery.atRelease(target)
         stopAudio()
-        request?.endAudio()
+        capture?.finish()
         showHUD("Processing")
         onState("processing", "Processing…")
-        let id = generation
-        let timeout = DispatchWorkItem { [weak self] in
-            guard let self, self.generation == id else { return }
-            self.fail("Speech recognition timed out. Try a shorter recording.")
-        }
-        finalDeadline = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: timeout)
+        drainChunks()
     }
 
     func cancel() {
@@ -213,6 +301,14 @@ final class Dictation: NSObject {
         request = nil
         task = nil
         recognizer = nil
+        capture = nil
+        pendingChunks.removeAll()
+        activeChunk = nil
+        chunkID = nil
+        assembled = ""
+        currentPartial = ""
+        retryPartial = ""
+        failedChunks = 0
         phase = .idle
         shortcuts.releaseEscape()
     }
@@ -231,7 +327,24 @@ final class Dictation: NSObject {
     func finishInHub(_ id: UUID) {
         guard phase == .delivering, deliveryID == id else { return }
         deliveryID = nil; target = nil; phase = .idle
-        recordingBar.show(.resting); onState("idle", "")
+        let warning = deliveryWarning; deliveryWarning = ""
+        recordingBar.show(.resting); onState("idle", warning)
+    }
+
+    func rememberTranscript(_ text: String) { if !text.isEmpty { lastTranscript = text } }
+    func copyLastTranscript() {
+        guard !lastTranscript.isEmpty else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(lastTranscript, forType: .string)
+    }
+    /// Explicit recovery uses the destination selected now, not the old field.
+    func pasteLastTranscript() {
+        guard phase == .idle, !lastTranscript.isEmpty else { return }
+        let text = lastTranscript, id = UUID()
+        recoveryPanel?.orderOut(nil); recoveryText = ""; recordingBar.suppress(false)
+        target = TextDelivery.capture()
+        phase = .delivering; deliveryID = id
+        showHUD("Processing")
+        insert(text, id: id) { _ in }
     }
 
     /// The delivery ID protects against a callback from an earlier recording.
@@ -239,11 +352,12 @@ final class Dictation: NSObject {
         guard phase == .delivering, deliveryID == id else { return }
         let destination = target
         target = nil
-        TextDelivery.insert(text, into: destination) { [weak self] delivered in
+        TextDelivery.insert(text, into: destination) { [weak self] outcome in
             guard let self, self.deliveryID == id else { return }
             self.finishInHub(id)
-            if !delivered { self.showRecovery(text) }
-            completion(delivered)
+            let accepted = outcome != .unavailable
+            if !accepted { self.showRecovery(text) }
+            completion(accepted)
         }
     }
 
@@ -262,6 +376,7 @@ final class Dictation: NSObject {
         card.wantsLayer = true; card.layer?.cornerRadius = 13
         card.layer?.backgroundColor = NSColor(white: 0.12, alpha: 0.97).cgColor
         let label = NSTextField(labelWithString: "Could not insert at cursor")
+        label.toolTip = "Select a text field, then press Control–Command–V to paste your last transcript."
         label.font = .systemFont(ofSize: 13, weight: .medium); label.textColor = .white
         label.frame = NSRect(x: 14, y: 17, width: 191, height: 20)
         card.addSubview(label)

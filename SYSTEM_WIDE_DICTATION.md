@@ -10,33 +10,34 @@ Sources:
 - https://docs.wisprflow.ai/articles/6391241694-use-flow-hands-free
 - https://docs.wisprflow.ai/articles/1036674442-Supported-devices-and-system-requirements
 
-## FlowDesk implementation
+## Yapper 0.1.2 implementation
 
 ```mermaid
 flowchart TD
-    A[Global shortcut] --> B[Native audio session]
-    B --> C[Release: capture focused field]
+    A[Activation: capture target] --> B[Native audio session]
+    B --> C[Release: reconcile destination]
     C --> D[Apple Speech final result]
     D --> E[Native formatting and history]
-    E --> F{Same field and selection?}
-    F -->|No| G[Copy text recovery]
+    E --> F{Same app/window/field?}
+    F -->|No| G[Copy or explicit recovery]
     F -->|Yes| H{Delivery method}
-    H --> I[Accessibility selected text]
-    H --> J[Clipboard and Command-V]
-    I -->|Rejected| J
-    J --> K[Restore previous clipboard]
+    H -->|Editable or opaque focused window| J[Clipboard lease and Command-V]
+    J --> K[Observe caret / await receiver]
+    K --> L[Restore clipboard if still owned]
 ```
 
 | Module | Responsibility |
 |---|---|
 | `Dictation.swift` | Global Carbon shortcut, optional Fn modifier observer, speech state machine, non-activating status panel, insertion recovery |
-| `TextDelivery.swift` | Capture focused app PID and AX element at release; reject secure fields, check selection and focus; deliver through AX or standard paste |
+| `TextDelivery.swift` | Capture at activation and release; app and system accessibility focus, numeric window identity fallback; framework-independent field classification; one standard paste; bounded clipboard lease |
 | `TranscriptProcessor.swift` | Apply locally stored vocabulary, snippets and punctuation style |
 | `ProfileStore.swift` | Version-compatible JSON storage, atomic writes and revision verification |
 | `FlowModel.swift` / `Host.swift` | Coordinate native speech, store updates and the focused Scratchpad selection |
 | `FlowViews.swift` | Native SwiftUI history, Scratchpad and Settings; AppKit NSTextView for note editing |
 
-The insertion engine never presses Return, so it does not send messages. It does not inspect the target field's text. The clipboard fallback snapshots available clipboard representations, posts the paste shortcut only to the captured process after focus checks, then restores the clipboard unless the user or another app has changed it. It cannot guarantee that an application handled a posted keyboard event; the manual test below is necessary. When the field is unsupported or changed before posting, a floating Copy text recovery control appears.
+The insertion engine never presses Return or reads the target field's text. It captures the original foreground process and a stable window anchor, queries both application-level and system-wide accessibility focus, and uses the numeric window ID if AX window objects are unavailable or unstable. It requests Electron's documented AXManualAccessibility attribute where applicable using existing permissions, but opaque-editor compatibility does not depend on Electron. A stable field identifier or matching role and geometry can reconcile recreated accessibility proxies. Explicitly secure, disabled, read-only and known non-text controls are rejected. If the app or window changes, automatic insertion is refused. All eligible targets receive one ordinary Command-V paste through the captured process. The clipboard lease is preserved for up to seven seconds and restored only if still owned; a caret movement can confirm delivery early. No automatic second paste occurs after an ambiguous dispatch. Control–Command–V explicitly recovers the last transcript into the currently selected field; the menu also offers Copy last transcript and Test insertion.
+
+Electron's accessibility reference: https://www.electronjs.org/docs/latest/tutorial/accessibility
 
 The actual speech recognizer is Apple Speech, with on-device recognition preferred when supported. This is independent code, not the Wispr backend.
 
