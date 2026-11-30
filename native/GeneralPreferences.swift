@@ -42,6 +42,10 @@ struct GeneralPreferencesView: View {
                         changeButton { model.editShortcuts() }.disabled(busy)
                     }
                     separator
+                    row(model.tr("Bluetooth earbuds","Bluetoothイヤホン","బ్లూటూత్ ఇయర్‌బడ్‌లు"),hint:model.tr("Play/Pause starts and submits dictation using a local microphone.","再生・一時停止で内蔵マイクから音声入力を開始・送信します。","ప్లే/పాజ్‌తో స్థానిక మైక్ ద్వారా డిక్టేషన్ ప్రారంభించి పంపండి.")) {
+                        Toggle("Bluetooth earbuds",isOn:Binding(get:{model.bluetoothEarbudsEnabled},set:{model.setSetting("bluetoothEarbudsEnabled",$0)})).labelsHidden().toggleStyle(.switch).disabled(busy)
+                    }
+                    separator
                     row(model.tr("Microphone","マイク","మైక్రోఫోన్"), hint:micName) {
                         Menu { Button(model.tr("Auto-detect","自動検出","స్వయంచాలక గుర్తింపు")) { model.setSetting("microphoneUID", "") }
                             ForEach(state.microphones) { device in Button {model.setSetting("microphoneUID", device.uid)} label: { if micUID == device.uid {Label(device.name,systemImage:"checkmark")} else {Text(device.name)} } }

@@ -107,6 +107,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let model else{return}
         voice.localeIdentifier=model.locale;voice.showBar=model.showBar;voice.contextWords=model.contextWords
         voice.microphoneUID=model.settings["microphoneUID"] as? String ?? ""
+        voice.setBluetoothEarbudsEnabled(ready && !model.onboardingOpen && !model.shortcutEditorOpen && model.bluetoothEarbudsEnabled)
         if let window { window.appearance = model.theme == "dark" ? NSAppearance(named:.darkAqua) : model.theme == "light" ? NSAppearance(named:.aqua) : nil }
         if ready && !model.shortcutEditorOpen {
             if model.onboardingOpen {

@@ -20,6 +20,9 @@ import ApplicationServices
         assert(kind(kAXTextAreaRole, enabled: false, direct: true) == .rejected)
         assert(kind(kAXTextAreaRole, editable: false, direct: true) == .rejected)
         assert(TextDelivery.maximumClipboardHold == 7)
+        assert(!TextDelivery.submissionReady(confirmed:false,elapsed:0.25))
+        assert(TextDelivery.submissionReady(confirmed:true,elapsed:0.25))
+        assert(TextDelivery.submissionReady(confirmed:false,elapsed:0.75))
         print("PASS framework-independent editable and opaque fields, secure/disabled/read-only/non-text rejection, window guard, clipboard timeout")
     }
 }

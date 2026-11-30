@@ -154,6 +154,18 @@ enum TextDelivery {
         }
         return true
     }
+
+    private static func sameSubmissionDestination(_ original:Target,_ current:Target)->Bool {
+        if sameDestination(original,current,compareSelection:false){return true}
+        // Multiline chat editors can recreate their AX field and grow when
+        // paste inserts text. Accept a stable horizontal and vertical edge.
+        guard original.pid==current.pid,sameWindow(original,current),original.role==current.role,
+              original.kind == .editable,current.kind == .editable,
+              let a=original.frame,let b=current.frame else{return false}
+        if let x=original.identifier,let y=current.identifier,x != y{return false}
+        return abs(a.minX-b.minX)<3 && abs(a.width-b.width)<3 &&
+            (abs(a.minY-b.minY)<3 || abs(a.maxY-b.maxY)<3)
+    }
     /// Lock on activation and reconcile at release. Never retarget a known field.
     static func atRelease(_ start: Target?) -> Target? {
         guard let start, let current = capture(), sameDestination(start, current, compareSelection: true) else { return nil }
@@ -197,7 +209,7 @@ enum TextDelivery {
         lease = pending
         // Exactly one paste pair to the captured foreground process.
         down.postToPid(target.pid); up.postToPid(target.pid)
-        log.info("Paste dispatched; clipboard lease started")
+        log.info("Paste dispatched; auto-submit requested: \(submit)")
         poll(pending)
         // Dispatch does not prove that the renderer processed the event yet.
         if submit {submitAfterPaste(pending, completion: completion)}
@@ -205,27 +217,40 @@ enum TextDelivery {
     }
 
     /// Give the editor time to process Paste, then recheck the original target.
-    /// Opaque editors may not expose a caret, so use the stable destination
-    /// and a short delay when there is no selection available to confirm Paste.
+    /// Some chat editors expose a caret through AX but never update it after
+    /// a paste. Honor an explicit submit gesture after a short settling time
+    /// if the original destination and clipboard transaction are still intact.
+    static func submissionReady(confirmed:Bool,elapsed:TimeInterval)->Bool {
+        confirmed || elapsed>=0.75
+    }
     private static func submitAfterPaste(_ pending: PasteLease, completion: @escaping (Result) -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            guard let current=capture(requestElectronAX:false),
-                  sameDestination(pending.target,current,compareSelection:false),
-                  pending.confirmed || (lease === pending && NSPasteboard.general.changeCount==pending.ownChange) else {
+            let elapsed=Date().timeIntervalSince(pending.started)
+            guard let current=capture(requestElectronAX:false) else {
+                if elapsed<2,NSWorkspace.shared.frontmostApplication?.processIdentifier==pending.target.pid,!IsSecureEventInputEnabled() {
+                    submitAfterPaste(pending,completion:completion)
+                } else {log.info("Automatic Return skipped: destination unavailable");completion(.submissionSkipped)}
+                return
+            }
+            guard sameSubmissionDestination(pending.target,current) else {
+                log.info("Automatic Return skipped: destination changed")
                 completion(.submissionSkipped);return
             }
-            let elapsed=Date().timeIntervalSince(pending.started)
-            let hasCaret=pending.target.selection != nil && current.selection != nil
-            let ready=pending.confirmed || (!hasCaret && elapsed>=0.5)
+            guard pending.confirmed || (lease === pending && NSPasteboard.general.changeCount==pending.ownChange) else {
+                log.info("Automatic Return skipped: clipboard transaction changed")
+                completion(.submissionSkipped);return
+            }
+            let ready=submissionReady(confirmed:pending.confirmed,elapsed:elapsed)
             guard ready,modifiersReleased() else {
                 if elapsed<2 {submitAfterPaste(pending,completion:completion)}
-                else {completion(.submissionSkipped)}
+                else {log.info("Automatic Return skipped: modifier still pressed");completion(.submissionSkipped)}
                 return
             }
             guard CGPreflightPostEventAccess(),
                   let source=CGEventSource(stateID:.privateState),
                   let down=CGEvent(keyboardEventSource:source,virtualKey:CGKeyCode(kVK_Return),keyDown:true),
                   let up=CGEvent(keyboardEventSource:source,virtualKey:CGKeyCode(kVK_Return),keyDown:false) else {
+                log.info("Automatic Return skipped: could not dispatch key event")
                 completion(.submissionSkipped);return
             }
             down.flags=[];up.flags=[]

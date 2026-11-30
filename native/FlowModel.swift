@@ -77,6 +77,7 @@ final class FlowModel: ObservableObject {
     func tr(_ english:String,_ japanese:String,_ telugu:String)->String {appLanguage == "ja" ? japanese : appLanguage == "te" ? telugu : english}
     func saveLanguages(_ languages:[String],active:String){guard languages.contains(active) else{return};if change({p in var s=p["settings"] as? [String:Any] ?? [:];s["preferredLanguages"]=languages;s["locale"]=active;p["settings"]=s}){onConfig()}}
     var shortcutConfig:ShortcutConfiguration{ShortcutConfiguration(settings:settings)}
+    var bluetoothEarbudsEnabled:Bool{settings["bluetoothEarbudsEnabled"] as? Bool ?? true}
     var showBar:Bool{settings["showBar"] as? Bool ?? true}
     var saveHistory:Bool{settings["saveHistory"] as? Bool ?? true}
     var contextWords:[String]{(profile["dictionary"] as? [[String:Any]] ?? []).compactMap{$0["word"] as? String}+(profile["snippets"] as? [[String:Any]] ?? []).compactMap{$0["trigger"] as? String}}

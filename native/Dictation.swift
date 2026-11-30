@@ -3,6 +3,7 @@ import ApplicationServices
 import AVFoundation
 import Carbon
 import Speech
+import os
 
 /// All control methods and callbacks run on the application main queue.
 /// The audio tap hands owned buffers to a continuous capture queue and a
@@ -18,11 +19,12 @@ final class Dictation: NSObject {
     private let onState: (String, String) -> Void
     private let onFinal: (String, UUID) -> Void
     private enum Phase { case idle, requesting, recording, processing, delivering }
-    private enum Trigger { case button, hold, handsFree, headset }
+    private enum Trigger { case button, hold, handsFree, headset, bluetoothEarbuds }
     private var trigger = Trigger.button
     private var phase = Phase.idle
     private var generation = UUID()
     private var engine: AVAudioEngine?
+    private var localMicrophone: LocalMicrophoneCapture?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var recognizer: SFSpeechRecognizer?
@@ -38,6 +40,7 @@ final class Dictation: NSObject {
     private var failedChunks = 0
     private var deliveryWarning = ""
     private var submitOnDelivery = false
+    private let log=Logger(subsystem:"studio.yapper.local",category:"DictationAudio")
     private var target: TextDelivery.Target?
     private var deliveryID: UUID?
     private var recoveryText = ""
@@ -46,6 +49,14 @@ final class Dictation: NSObject {
     private let meter=AudioLevelMeter()
     private lazy var recordingBar=RecordingBar(meter:meter,primary:{[weak self] in self?.toggleHandsFree()},stop:{[weak self] in self?.stop()},cancel:{[weak self] in self?.cancel()})
     private var previewWork:DispatchWorkItem?
+    private lazy var bluetoothEarbuds:BluetoothEarbuds={
+        let monitor=BluetoothEarbuds()
+        monitor.onToggle={ [weak self] in self?.toggleBluetoothEarbuds() }
+        monitor.onDisconnect={ [weak self] in
+            if self?.trigger == .bluetoothEarbuds, self?.phase == .recording || self?.phase == .requesting {self?.cancel()}
+        }
+        return monitor
+    }()
     private lazy var shortcuts:GlobalShortcutRouter={
         let router=GlobalShortcutRouter()
         router.onHoldDown={ [weak self] in guard let self,self.phase == .idle else{return false};self.begin(.hold);return true }
@@ -74,6 +85,12 @@ final class Dictation: NSObject {
     }
     func suspendShortcuts(){shortcuts.suspend()}
     func refreshShortcutPermissions(){shortcuts.refreshPermissions()}
+    func setBluetoothEarbudsEnabled(_ enabled:Bool){bluetoothEarbuds.setEnabled(enabled)}
+
+    private func toggleBluetoothEarbuds(){
+        if phase == .idle {begin(.bluetoothEarbuds)}
+        else if trigger == .bluetoothEarbuds {stop()}
+    }
 
     func toggleHandsFree() {
         if phase == .idle { begin(.handsFree) }
@@ -94,7 +111,7 @@ final class Dictation: NSObject {
         phase = .requesting
         target = TextDelivery.capture()
         reserveEscape()
-        recordingBar.show(.starting(handsFree:source == .button || source == .handsFree))
+        recordingBar.show(.starting(handsFree:source == .button || source == .handsFree || source == .bluetoothEarbuds))
         onState("requesting", "Checking microphone and speech access…")
         switch SFSpeechRecognizer.authorizationStatus() {
         case .authorized: checkMicrophone(id)
@@ -131,24 +148,12 @@ final class Dictation: NSObject {
             fail("Speech recognition is unavailable. Check the language and network, then try again.")
             return
         }
-        let audio = AVAudioEngine()
-        let input = audio.inputNode
-        guard Microphones.select(microphoneUID, on:input) else {
-            fail("The selected microphone is unavailable. Choose another microphone in Settings.")
-            return
-        }
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-            fail("No microphone input is available. Select an input in System Settings.")
-            return
-        }
         let segments = SpeechSegments()
-        engine = audio
         recognizer = service
         capture = segments
         meter.reset()
         let levelMeter=meter
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        let receive:(AVAudioPCMBuffer)->Void={ [weak self] buffer in
             levelMeter.ingest(buffer)
             if segments.append(buffer) {
                 DispatchQueue.main.async {
@@ -157,12 +162,33 @@ final class Dictation: NSObject {
                 }
             }
         }
-        do {
-            audio.prepare()
-            try audio.start()
-        } catch {
-            fail("The microphone could not start. Check the input device and try again.")
-            return
+        if trigger == .bluetoothEarbuds {
+            guard let local=Microphones.bluetoothGestureInput(preferredUID:microphoneUID),
+                  let microphone=LocalMicrophoneCapture(uid:local.uid,receive:receive) else {
+                fail("Bluetooth gestures require a local microphone. Connect a microphone and try again.")
+                return
+            }
+            localMicrophone=microphone
+            log.info("Bluetooth dictation using direct local microphone: \(local.name,privacy:.public)")
+            guard microphone.start() else {
+                fail("The local microphone could not start.")
+                return
+            }
+        } else {
+            let audio=AVAudioEngine(),input=audio.inputNode
+            guard Microphones.select(microphoneUID,on:input) else {
+                fail("The selected microphone is unavailable. Choose another microphone in Settings.")
+                return
+            }
+            let format=input.outputFormat(forBus:0)
+            guard format.sampleRate>0,format.channelCount>0 else {
+                fail("No microphone input is available. Select an input in System Settings.")
+                return
+            }
+            engine=audio
+            input.installTap(onBus:0,bufferSize:1024,format:format){buffer,_ in receive(buffer)}
+            do {audio.prepare();try audio.start()}
+            catch {fail("The microphone could not start. Check the input device and try again.");return}
         }
         phase = .recording
         showHUD("Listening")
@@ -264,7 +290,8 @@ final class Dictation: NSObject {
             return
         }
         resetSession()
-        submitOnDelivery = trigger == .headset && missing == 0
+        submitOnDelivery = trigger == .bluetoothEarbuds || (trigger == .headset && missing == 0)
+        log.info("Transcript completed; unavailable chunks: \(missing), auto-submit: \(self.submitOnDelivery)")
         if missing > 0 {
             deliveryWarning = "Some audio could not be recognized. The available transcript was saved."
         }
@@ -295,6 +322,7 @@ final class Dictation: NSObject {
     }
 
     private func stopAudio() {
+        if let localMicrophone {localMicrophone.stop();self.localMicrophone=nil}
         if let engine {
             engine.stop()
             engine.inputNode.removeTap(onBus: 0)
@@ -430,7 +458,7 @@ final class Dictation: NSObject {
     }
 
     private func showHUD(_ message: String) {
-        if message=="Listening" {recordingBar.show(.listening(handsFree:trigger == .handsFree || trigger == .button))}
+        if message=="Listening" {recordingBar.show(.listening(handsFree:trigger == .handsFree || trigger == .button || trigger == .bluetoothEarbuds))}
         else if message=="Processing" {recordingBar.show(.processing)}
         else {recordingBar.show(.message(message))}
     }
