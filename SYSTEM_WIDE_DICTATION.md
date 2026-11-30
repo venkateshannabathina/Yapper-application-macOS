@@ -10,6 +10,14 @@ Sources:
 - https://docs.wisprflow.ai/articles/6391241694-use-flow-hands-free
 - https://docs.wisprflow.ai/articles/1036674442-Supported-devices-and-system-requirements
 
+### Key access (30 November 2026)
+
+REA inspected the installed Wispr Flow 1.6.1655 ASAR. The shortcut renderer sends a recording-mode request and consumes a keyboard shortcut event carrying a pressed-key set and a release indicator. While the user holds a combination the renderer displays its keycaps; a release validates and saves the combination. The editor distinguishes left and right modifiers and offers Control + Space as a push-to-talk suggestion. The full hub analysis reached its deadline, and a focused preload/status analysis completed. The matching renderer locations were inspected directly. REA evidence IDs: `ev_da17c5b2f360868dc4e96df870abe8e0f6d441a0cfbc89f2cec5def56b46f9a4` (partial hub) and `ev_8621cc07b891ca043121cc68189009d7056d2aaf3de5b858ce5628247e41a975` (focused).
+
+Yapper's Settings → Key access editor uses the same interaction pattern. It lists connected keyboard devices through read-only HID inventory, tests keys while the editor is focused, previews the pressed keycaps, and confirms on release. Fn and dedicated left/right modifiers, modifier combinations, function keys, and standard Carbon chords are supported. Existing saved shortcuts remain compatible. Right Option/Alt, Right Control and Control + Space are available as quick choices. A keyboard's hardware-only Fn key may send no macOS event.
+
+The global router registers explicit ordinary chords with Carbon. Standalone modifier bindings use a flags-only monitor subject to macOS keyboard permissions. The global handler receives modifier changes only, with no text capture or key history. Conflicting registrations at startup leave other bindings active; conflicting edits are rejected before saving.
+
 ## Yapper 0.1.2 implementation
 
 ```mermaid
@@ -28,14 +36,16 @@ flowchart TD
 
 | Module | Responsibility |
 |---|---|
-| `Dictation.swift` | Global Carbon shortcut, optional Fn modifier observer, speech state machine, non-activating status panel, insertion recovery |
+| `Dictation.swift` / `Shortcuts.swift` | Registered Carbon chords and configured standalone modifiers, speech state machine, non-activating status panel, insertion recovery |
 | `TextDelivery.swift` | Capture at activation and release; app and system accessibility focus, numeric window identity fallback; framework-independent field classification; one standard paste; bounded clipboard lease |
 | `TranscriptProcessor.swift` | Apply locally stored vocabulary, snippets and punctuation style |
 | `ProfileStore.swift` | Version-compatible JSON storage, atomic writes and revision verification |
 | `FlowModel.swift` / `Host.swift` | Coordinate native speech, store updates and the focused Scratchpad selection |
 | `FlowViews.swift` | Native SwiftUI history, Scratchpad and Settings; AppKit NSTextView for note editing |
 
-The insertion engine never presses Return or reads the target field's text. It captures the original foreground process and a stable window anchor, queries both application-level and system-wide accessibility focus, and uses the numeric window ID if AX window objects are unavailable or unstable. It requests Electron's documented AXManualAccessibility attribute where applicable using existing permissions, but opaque-editor compatibility does not depend on Electron. A stable field identifier or matching role and geometry can reconcile recreated accessibility proxies. Explicitly secure, disabled, read-only and known non-text controls are rejected. If the app or window changes, automatic insertion is refused. All eligible targets receive one ordinary Command-V paste through the captured process. The clipboard lease is preserved for up to seven seconds and restored only if still owned; a caret movement can confirm delivery early. No automatic second paste occurs after an ambiguous dispatch. Control–Command–V explicitly recovers the last transcript into the currently selected field; the menu also offers Copy last transcript and Test insertion.
+The insertion engine captures the original foreground process and a stable window anchor without reading the target field's text. It queries both application-level and system-wide accessibility focus, and uses the numeric window ID if AX window objects are unavailable or unstable. It requests Electron's documented AXManualAccessibility attribute where applicable using existing permissions, but opaque-editor compatibility does not depend on Electron. A stable field identifier or matching role and geometry can reconcile recreated accessibility proxies. Explicitly secure, disabled, read-only and known non-text controls are rejected. If the app or window changes, automatic insertion is refused. All eligible targets receive one ordinary Command-V paste through the captured process. The clipboard lease is preserved for up to seven seconds and restored only if still owned; a caret movement can confirm delivery early. No automatic second paste occurs after an ambiguous dispatch. Control–Command–V explicitly recovers the last transcript into the currently selected field; the menu also offers Copy last transcript and Test insertion.
+
+The wired headset shortcut claims the Audio Headset and USB EarPods HID controllers while Yapper is running and has event-posting permission. It maps Consumer Play/Pause (usage 205) and Voice Command (usage 207) to middle-button dictation and relays the separate volume-up and volume-down reports to macOS. This prevents the supported remote's ordinary media and voice-command actions from reaching the system while it is claimed. Separate down and up reports drive the existing recording engine. Only complete headset transcripts request Return after paste, with a second focus check and a bounded wait for the caret to move when exposed. Editors without a caret use a short delay and the same destination check. Fn, hands-free dictation, recovery and insertion testing continue to paste without Return. The built-in headset controller can exist even without an attached earphone, and its advertised inputs do not establish that a specific headset reports a sustained hold. Bluetooth and other USB headset models are unverified.
 
 Electron's accessibility reference: https://www.electronjs.org/docs/latest/tutorial/accessibility
 
@@ -48,7 +58,8 @@ The actual speech recognizer is Apple Speech, with on-device recognition preferr
 3. Select some sample text and run the test again. Confirm it replaces the selection and does not overwrite the whole document.
 4. Copy a sample string before testing with a browser text area; confirm the original clipboard is restored after delivery.
 5. Hold Control + Option + D, speak and release. Confirm the final formatted words appear at the cursor. Repeat with the dashboard window closed.
-6. Test the optional Fn setting only after quitting any competing dictation app. Check that releasing Fn finalizes the recording.
+6. Open Settings → Key access → Test keyboard. Press the proposed shortcut on the built-in and USB keyboard. Choose it in the relevant shortcut field, then click Done. Confirm that push-to-talk release finalizes recording and that the hands-free shortcut toggles recording outside Yapper.
 7. Move focus during processing and confirm there is no unintended insertion. Use the floating Copy text recovery button if insertion was refused.
+8. With wired earphones connected, focus an unsent draft in a test editor. Hold the middle button for several seconds, speak and release. Confirm the recording bar follows the hold, the text arrives and one Return is dispatched. Check both volume buttons and repeat Fn dictation to confirm normal behavior. If no events arrive, check Input Monitoring and use the HeadsetButton log category to see whether the device reports down and up separately.
 
 The build and pure formatting checks verify the implementation compiles and follows formatting rules. Live microphone, actual target app paste behavior, and macOS permissions are separate interactive acceptance checks.

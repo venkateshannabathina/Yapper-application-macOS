@@ -1,39 +1,258 @@
 import AppKit
 import Carbon
 import ApplicationServices
+import IOKit.hid
+import os
+
+/// Claim dedicated wired headset remotes so macOS does not invoke media or
+/// Siri for the middle button. Relay the two volume buttons to macOS.
+final class HeadsetButtonMonitor {
+    private let log=Logger(subsystem:"studio.yapper.local",category:"HeadsetButton")
+    private var manager:IOHIDManager?
+    private var pressed=Set<UInt64>()
+    private var volumePressed=Set<UInt32>()
+    private var volumeRepeat:Timer?
+    var onDown:()->Void={}
+    var onUp:()->Void={}
+    var onDisconnect:()->Void={}
+
+    func start() {
+        guard manager==nil else{return}
+        // Do not claim a headset if we cannot relay its volume keys.
+        guard CGPreflightPostEventAccess() else{return}
+        let hid=IOHIDManagerCreate(kCFAllocatorDefault,0)
+        let devices:[[String:Any]]=[
+            [kIOHIDDeviceUsagePageKey:12,kIOHIDDeviceUsageKey:1,kIOHIDTransportKey:"Audio",kIOHIDProductKey:"Headset"],
+            [kIOHIDDeviceUsagePageKey:12,kIOHIDDeviceUsageKey:1,kIOHIDTransportKey:"USB",kIOHIDProductKey:"EarPods"]
+        ]
+        IOHIDManagerSetDeviceMatchingMultiple(hid,devices as CFArray)
+        let usages=[205,207,233,234].map{[kIOHIDElementUsagePageKey:12,kIOHIDElementUsageKey:$0]}
+        IOHIDManagerSetInputValueMatchingMultiple(hid,usages as CFArray)
+        let context=Unmanaged.passUnretained(self).toOpaque()
+        IOHIDManagerRegisterInputValueCallback(hid,{ context,result,_,value in
+            guard result==kIOReturnSuccess,let context else{return}
+            let element=IOHIDValueGetElement(value)
+            guard IOHIDElementGetUsagePage(element)==12 else{return}
+            let usage=IOHIDElementGetUsage(element)
+            let source=IOHIDDeviceGetService(IOHIDElementGetDevice(element))
+            Unmanaged<HeadsetButtonMonitor>.fromOpaque(context).takeUnretainedValue().handle(usage:usage,down:IOHIDValueGetIntegerValue(value) != 0,source:source)
+        },context)
+        IOHIDManagerRegisterDeviceRemovalCallback(hid,{ context,_,_,_ in
+            guard let context else{return}
+            Unmanaged<HeadsetButtonMonitor>.fromOpaque(context).takeUnretainedValue().disconnected()
+        },context)
+        IOHIDManagerScheduleWithRunLoop(hid,CFRunLoopGetMain(),CFRunLoopMode.commonModes.rawValue)
+        let status=IOHIDManagerOpen(hid,IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+        guard status==kIOReturnSuccess else {
+            IOHIDManagerUnscheduleFromRunLoop(hid,CFRunLoopGetMain(),CFRunLoopMode.commonModes.rawValue)
+            log.error("Headset controller open failed: \(status)")
+            return
+        }
+        manager=hid
+        let count=(IOHIDManagerCopyDevices(hid) as? Set<IOHIDDevice>)?.count ?? 0
+        log.info("Headset remote claimed with \(count) matching device(s)")
+    }
+
+    func handle(usage:UInt32,down:Bool,source:UInt32=0) {
+        log.info("Headset button usage \(usage): \(down ? "down":"up",privacy:.public)")
+        switch usage {
+        case 205,207:
+            receive(down,source:UInt64(source)<<32|UInt64(usage))
+        case 233,234:
+            relayVolume(usage,down:down)
+        default: break
+        }
+    }
+
+    func receive(_ down:Bool,source:UInt64=0) {
+        let wasPressed = !pressed.isEmpty
+        if down {pressed.insert(source)} else {pressed.remove(source)}
+        let isPressed = !pressed.isEmpty
+        guard wasPressed != isPressed else{return}
+        if isPressed {onDown()} else {onUp()}
+    }
+
+    private func postVolume(_ usage:UInt32,down:Bool,repeatKey:Bool=false) {
+        // NX_KEYTYPE_SOUND_UP = 0, NX_KEYTYPE_SOUND_DOWN = 1.
+        let code=usage==233 ? 0:1
+        let state=down ? 0x0a00:0x0b00
+        let flags=state|(repeatKey ? 1:0)
+        let event=NSEvent.otherEvent(with:.systemDefined,location:.zero,modifierFlags:NSEvent.ModifierFlags(rawValue:UInt(state)),timestamp:0,windowNumber:0,context:nil,subtype:8,data1:(code<<16)|flags,data2:-1)
+        event?.cgEvent?.post(tap:.cghidEventTap)
+    }
+
+    private func relayVolume(_ usage:UInt32,down:Bool) {
+        if down {
+            guard volumePressed.insert(usage).inserted else{return}
+            postVolume(usage,down:true)
+            volumeRepeat?.invalidate()
+            volumeRepeat=Timer.scheduledTimer(withTimeInterval:0.4,repeats:false){[weak self] _ in
+                guard let self,!self.volumePressed.isEmpty else{return}
+                self.volumeRepeat=Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){[weak self] _ in
+                    guard let self else{return}
+                    for key in self.volumePressed {self.postVolume(key,down:true,repeatKey:true)}
+                }
+            }
+        } else {
+            guard volumePressed.remove(usage) != nil else{return}
+            postVolume(usage,down:false)
+            if volumePressed.isEmpty {volumeRepeat?.invalidate();volumeRepeat=nil}
+        }
+    }
+
+    private func disconnected() {
+        volumeRepeat?.invalidate();volumeRepeat=nil
+        for key in volumePressed {postVolume(key,down:false)}
+        volumePressed.removeAll()
+        guard !pressed.isEmpty else{return}
+        pressed.removeAll();onDisconnect()
+    }
+
+    func stop() {
+        guard let manager else{return}
+        disconnected()
+        IOHIDManagerUnscheduleFromRunLoop(manager,CFRunLoopGetMain(),CFRunLoopMode.commonModes.rawValue)
+        IOHIDManagerClose(manager,0)
+        self.manager=nil
+    }
+
+    deinit {stop()}
+}
 
 enum ShortcutRole: String, CaseIterable { case hold, handsFree }
 
-/// A physical key plus Carbon modifier mask, or the Fn modifier by itself.
+enum KeyboardDevices {
+    static func names()->[String] {
+        // Inventory only: no HID device is opened and no input values are read.
+        let manager=IOHIDManagerCreate(kCFAllocatorDefault,0)
+        IOHIDManagerSetDeviceMatching(manager,[kIOHIDDeviceUsagePageKey:1,kIOHIDDeviceUsageKey:6] as CFDictionary)
+        let devices=IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> ?? []
+        let names=devices.compactMap{ device -> String? in
+            guard let name=IOHIDDeviceGetProperty(device,kIOHIDProductKey as CFString) as? String,!name.isEmpty else{return nil}
+            return name.contains("Apple Internal Keyboard") ? "MacBook keyboard":name
+        }
+        return Set(names).sorted { a,b in
+            if a=="MacBook keyboard"{return b != a}
+            if b=="MacBook keyboard"{return false}
+            return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
+        }
+    }
+}
+
+/// Physical modifier keys have distinct macOS virtual key codes even when
+/// the aggregate modifier flag is shared by their left and right versions.
+struct ShortcutModifier {
+    let code: UInt32
+    let label: String
+    let flag: NSEvent.ModifierFlags
+    let deviceMask: UInt
+
+    static let keys: [ShortcutModifier] = [
+        .init(code:UInt32(kVK_Control),label:"Left Control",flag:.control,deviceMask:0x0001),
+        .init(code:UInt32(kVK_RightControl),label:"Right Control",flag:.control,deviceMask:0x2000),
+        .init(code:UInt32(kVK_Shift),label:"Left Shift",flag:.shift,deviceMask:0x0002),
+        .init(code:UInt32(kVK_RightShift),label:"Right Shift",flag:.shift,deviceMask:0x0004),
+        .init(code:UInt32(kVK_Option),label:"Left Option",flag:.option,deviceMask:0x0020),
+        .init(code:UInt32(kVK_RightOption),label:"Right Option",flag:.option,deviceMask:0x0040),
+        .init(code:UInt32(kVK_Command),label:"Left Command",flag:.command,deviceMask:0x0008),
+        .init(code:UInt32(kVK_RightCommand),label:"Right Command",flag:.command,deviceMask:0x0010),
+        .init(code:UInt32(kVK_Function),label:"fn",flag:.function,deviceMask:0)
+    ]
+    static func find(_ code:UInt32)->ShortcutModifier? { keys.first{$0.code==code} }
+}
+
+/// Tracks only the supported modifier flags. The device-dependent bits are
+/// the left/right flag masks defined in macOS IOKit's IOLLEvent.h.
+struct ShortcutModifierState {
+    private(set) var pressed=Set<UInt32>()
+    @discardableResult mutating func update(code:UInt32,flags:NSEvent.ModifierFlags)->Bool? {
+        guard let key=ShortcutModifier.find(code) else{return nil}
+        let family=ShortcutModifier.keys.filter{$0.flag==key.flag}
+        let old=pressed
+        if !flags.contains(key.flag) {
+            for member in family {pressed.remove(member.code)}
+        } else if key.deviceMask==0 {
+            pressed.insert(code)
+        } else if family.contains(where:{flags.rawValue & $0.deviceMask != 0}) {
+            for member in family {
+                if flags.rawValue & member.deviceMask != 0 {pressed.insert(member.code)}
+                else {pressed.remove(member.code)}
+            }
+        } else if pressed.contains(code) {
+            // Some keyboards report only the aggregate flag on a side change.
+            pressed.remove(code)
+        } else {
+            pressed.insert(code)
+        }
+        if old==pressed{return nil}
+        return pressed.contains(code)
+    }
+    mutating func clear(){pressed.removeAll()}
+}
+
+/// A physical key plus Carbon modifier mask, or a set of standalone modifiers.
 struct ShortcutBinding: Hashable {
     let keyCode: UInt32
     let modifiers: UInt32
     let isFn: Bool
     let keyName: String
-    var identity: String { isFn ? "fn" : "\(keyCode):\(modifiers)" }
+    let modifierKeys: [UInt32]
+    var physicalModifiers: [UInt32] { isFn ? [UInt32(kVK_Function)]:modifierKeys }
+    var isModifierOnly: Bool { !physicalModifiers.isEmpty }
+    var identity: String {
+        if isFn{return "fn"}
+        if isModifierOnly{return "mods:"+physicalModifiers.map(String.init).joined(separator:",")}
+        return "\(keyCode):\(modifiers)"
+    }
     var labels: [String] {
-        if isFn { return ["fn"] }
+        if isModifierOnly { return physicalModifiers.compactMap{ShortcutModifier.find($0)?.label} }
         var result: [String] = []
         for (mask,label) in [(UInt32(controlKey),"⌃"),(UInt32(optionKey),"⌥"),(UInt32(shiftKey),"⇧"),(UInt32(cmdKey),"⌘")] where modifiers & mask != 0 { result.append(label) }
         result.append(keyName);return result
     }
     var display: String { labels.joined(separator:" ") }
-    var json: [String:Any] { ["keyCode":Int(keyCode),"modifiers":Int(modifiers),"fn":isFn,"name":keyName] }
-    init(keyCode:UInt32,modifiers:UInt32,name:String,isFn:Bool=false){self.keyCode=keyCode;self.modifiers=modifiers;self.keyName=name;self.isFn=isFn}
+    var json: [String:Any] {
+        var value:[String:Any]=["keyCode":Int(keyCode),"modifiers":Int(modifiers),"fn":isFn,"name":keyName]
+        if !modifierKeys.isEmpty {value["modifierKeys"]=modifierKeys.map(Int.init)}
+        return value
+    }
+    init(keyCode:UInt32,modifiers:UInt32,name:String,isFn:Bool=false,modifierKeys:[UInt32]=[]){
+        self.keyCode=keyCode;self.modifiers=modifiers;self.keyName=name;self.isFn=isFn;self.modifierKeys=modifierKeys.sorted()
+    }
     init?(_ raw:[String:Any]){
         guard let code=raw["keyCode"] as? Int,let mods=raw["modifiers"] as? Int,let name=raw["name"] as? String,code>=0,code<=127,mods>=0,mods<=65535,!name.isEmpty else{return nil}
-        self.init(keyCode:UInt32(code),modifiers:UInt32(mods),name:name,isFn:raw["fn"] as? Bool ?? false)
+        let keys=raw["modifierKeys"] as? [Int] ?? []
+        guard keys.allSatisfy({(0...127).contains($0)}) else{return nil}
+        self.init(keyCode:UInt32(code),modifiers:UInt32(mods),name:name,isFn:raw["fn"] as? Bool ?? false,modifierKeys:keys.map(UInt32.init))
         guard validationError==nil else{return nil}
     }
     static let fn=ShortcutBinding(keyCode:UInt32(kVK_Function),modifiers:0,name:"fn",isFn:true)
+    static func modifierOnly(_ keys:Set<UInt32>)->ShortcutBinding? {
+        let ordered=keys.sorted()
+        guard let first=ordered.first,ordered.allSatisfy({ShortcutModifier.find($0) != nil}) else{return nil}
+        if ordered==[UInt32(kVK_Function)] {return .fn}
+        return ShortcutBinding(keyCode:first,modifiers:0,name:ordered.compactMap{ShortcutModifier.find($0)?.label}.joined(separator:" + "),modifierKeys:ordered)
+    }
+    static let rightOption=modifierOnly([UInt32(kVK_RightOption)])!
+    static let rightControl=modifierOnly([UInt32(kVK_RightControl)])!
+    static let controlSpace=ShortcutBinding(keyCode:UInt32(kVK_Space),modifiers:UInt32(controlKey),name:"Space")
+
     var validationError:String? {
-        if isFn{return keyCode==UInt32(kVK_Function) && modifiers==0 ? nil:"Invalid Fn shortcut."}
+        if isFn{return keyCode==UInt32(kVK_Function) && modifiers==0 && modifierKeys.isEmpty ? nil:"Invalid Fn shortcut."}
+        if isModifierOnly {
+            let keys=modifierKeys.compactMap(ShortcutModifier.find)
+            if keys.count != modifierKeys.count || Set(modifierKeys).count != keys.count || modifiers != 0 || keyCode != modifierKeys.first {return "Invalid modifier shortcut."}
+            if keys.count>3{return "Use three keys or fewer."}
+            if modifierKeys==[UInt32(kVK_Function)]{return "Use Fn as its own shortcut."}
+            if Set(keys.map{$0.flag.rawValue}).count != keys.count{return "Choose either the left or right version of a modifier."}
+            return nil
+        }
         let allowed=UInt32(controlKey|optionKey|shiftKey|cmdKey)
         if modifiers & ~allowed != 0 {return "Unsupported modifier."}
         if keyCode==UInt32(kVK_Escape) {return "Escape is reserved for cancelling dictation."}
-        if keyCode==UInt32(kVK_Function) {return "Use Fn as its own shortcut."}
+        if ShortcutModifier.find(keyCode) != nil {return "Click the shortcut field and press and release the modifier key."}
         let functionKeys:Set<UInt32>=[UInt32(kVK_F1),UInt32(kVK_F2),UInt32(kVK_F3),UInt32(kVK_F4),UInt32(kVK_F5),UInt32(kVK_F6),UInt32(kVK_F7),UInt32(kVK_F8),UInt32(kVK_F9),UInt32(kVK_F10),UInt32(kVK_F11),UInt32(kVK_F12),UInt32(kVK_F13),UInt32(kVK_F14),UInt32(kVK_F15),UInt32(kVK_F16),UInt32(kVK_F17),UInt32(kVK_F18),UInt32(kVK_F19),UInt32(kVK_F20)]
-        if modifiers & UInt32(controlKey|optionKey|cmdKey)==0 && !functionKeys.contains(keyCode){return "Use Control, Option, or Command with a key, or a function key."}
+        if modifiers & UInt32(controlKey|optionKey|cmdKey)==0 && !functionKeys.contains(keyCode){return "Use a modifier on its own, Control/Option/Command with a key, or a function key."}
         if modifiers==UInt32(cmdKey) && [UInt32(kVK_ANSI_Q),UInt32(kVK_ANSI_W),UInt32(kVK_ANSI_C),UInt32(kVK_ANSI_V),UInt32(kVK_Tab),UInt32(kVK_Space)].contains(keyCode){return "That shortcut is reserved for common macOS actions."}
         return nil
     }
@@ -45,6 +264,59 @@ struct ShortcutBinding: Hashable {
         let fs:[Int]=[kVK_F1,kVK_F2,kVK_F3,kVK_F4,kVK_F5,kVK_F6,kVK_F7,kVK_F8,kVK_F9,kVK_F10,kVK_F11,kVK_F12,kVK_F13,kVK_F14,kVK_F15,kVK_F16,kVK_F17,kVK_F18,kVK_F19,kVK_F20]
         let name=special[key] ?? fs.firstIndex(of:Int(key)).map{"F\($0+1)"} ?? event.charactersIgnoringModifiers?.uppercased() ?? "Key \(key)"
         return ShortcutBinding(keyCode:key,modifiers:m,name:name)
+    }
+    func withFlags(_ flags:NSEvent.ModifierFlags)->ShortcutBinding {
+        var mask:UInt32=0
+        if flags.contains(.control){mask |= UInt32(controlKey)}
+        if flags.contains(.option){mask |= UInt32(optionKey)}
+        if flags.contains(.shift){mask |= UInt32(shiftKey)}
+        if flags.contains(.command){mask |= UInt32(cmdKey)}
+        return ShortcutBinding(keyCode:keyCode,modifiers:mask,name:keyName)
+    }
+}
+
+/// Only active while the shortcut editor is listening. The complete chord is
+/// shown while down and accepted on the first participating key release.
+struct ShortcutCaptureReader {
+    enum Result { case none, changed([String]), complete(ShortcutBinding), cancel, error(String) }
+    private var modifiers=ShortcutModifierState()
+    private var base:ShortcutBinding?
+    private var candidate:ShortcutBinding?
+
+    mutating func event(_ event:NSEvent)->Result {
+        let code=UInt32(event.keyCode)
+        if event.type == .flagsChanged {return modifier(code:code,flags:event.modifierFlags)}
+        if event.type == .keyDown {
+            if code==UInt32(kVK_Escape){return .cancel}
+            if event.isARepeat{return .none}
+            guard let binding=ShortcutBinding.capture(event) else{return .none}
+            if event.modifierFlags.contains(.function),modifiers.pressed.contains(UInt32(kVK_Function)) {
+                return .error("Use Fn alone or another modifier with this key.")
+            }
+            return keyDown(binding)
+        }
+        if event.type == .keyUp {return keyUp(code)}
+        return .none
+    }
+    mutating func modifier(code:UInt32,flags:NSEvent.ModifierFlags)->Result {
+        guard let down=modifiers.update(code:code,flags:flags) else{return .none}
+        if !down {
+            if let candidate {return .complete(candidate)}
+            return .none
+        }
+        candidate=base?.withFlags(flags) ?? ShortcutBinding.modifierOnly(modifiers.pressed)
+        return .changed(candidate?.labels ?? [])
+    }
+    mutating func keyDown(_ binding:ShortcutBinding)->Result {
+        if let base,base.keyCode != binding.keyCode {
+            return .error("Use one regular key with your modifiers.")
+        }
+        base=binding;candidate=binding
+        return .changed(binding.labels)
+    }
+    mutating func keyUp(_ code:UInt32)->Result {
+        guard base?.keyCode==code,let candidate else{return .none}
+        return .complete(candidate)
     }
 }
 
@@ -64,27 +336,57 @@ struct ShortcutConfiguration: Equatable {
     var validationError:String?{
         if hold.count>4 || handsFree.count>4{return "Use up to four shortcuts for each mode."}
         var seen=Set<String>()
-        for item in hold+handsFree {if let error=item.validationError{return error};if !seen.insert(item.identity).inserted{return "\(item.display) is already assigned. Choose a different shortcut."}}
+        var standalone=[Set<UInt32>]()
+        for item in hold+handsFree {
+            if let error=item.validationError{return error}
+            if !seen.insert(item.identity).inserted{return "\(item.display) is already assigned. Choose a different shortcut."}
+            if item.isModifierOnly {
+                let keys=Set(item.physicalModifiers)
+                if standalone.contains(where:{$0.isSubset(of:keys) || keys.isSubset(of:$0)}) {
+                    return "These modifier shortcuts overlap. Choose different keys for each action."
+                }
+                standalone.append(keys)
+            }
+        }
         return nil
     }
 }
 
-/// Only registered chords are observed globally. Fn is an opt-in modifier-only monitor.
+/// Registered Carbon chords handle ordinary keyboard shortcuts on every
+/// keyboard. The optional flags-only monitor resolves standalone modifiers.
 final class GlobalShortcutRouter {
     private var config=ShortcutConfiguration.defaults
     private var handler:EventHandlerRef?
     private var refs:[UInt32:EventHotKeyRef]=[:]
     private var roles:[UInt32:ShortcutRole]=[:]
     private var pressed=Set<UInt32>();private var activeHold:UInt32?
-    private var fnGlobal:Any?;private var fnLocal:Any?
+    private var modifierGlobal:Any?;private var modifierLocal:Any?
+    private var modifierBindings=[UInt32:Set<UInt32>]()
+    private var modifierState=ShortcutModifierState()
+    private let headset=HeadsetButtonMonitor()
+    private var headsetActive=false
     private var escape:EventHotKeyRef?
     private var suspended=false
     private static let signature:OSType=0x46444B31
     private static let escapeID:UInt32=2
-    private static let fnID:UInt32=3
     private static let recoverID:UInt32=4
     var onHoldDown:()->Bool={false};var onHoldUp:()->Void={};var onToggle:()->Void={};var onCancel:()->Void={}
     var onRecover:()->Void={}
+    var onHeadsetDown:()->Bool={false};var onHeadsetUp:()->Void={}
+    init(){
+        headset.onDown={[weak self] in
+            guard let self,!self.suspended,self.activeHold==nil,!self.headsetActive else{return}
+            self.headsetActive=self.onHeadsetDown()
+        }
+        headset.onUp={[weak self] in
+            guard let self,self.headsetActive else{return}
+            self.headsetActive=false;self.onHeadsetUp()
+        }
+        headset.onDisconnect={[weak self] in
+            guard let self,self.headsetActive else{return}
+            self.headsetActive=false;self.onCancel()
+        }
+    }
     deinit{clear();releaseEscape();if let handler{RemoveEventHandler(handler)}}
     private func installHandler()->Bool{
         if handler != nil{return true}
@@ -97,16 +399,23 @@ final class GlobalShortcutRouter {
         },kinds.count,kinds,Unmanaged.passUnretained(self).toOpaque(),&handler)==noErr
     }
     func suspend(){suspended=true;clear()}
-    func configure(_ next:ShortcutConfiguration)->String?{
+    func configure(_ next:ShortcutConfiguration,allowPartial:Bool=false)->String?{
         if let error=next.validationError{return error}
         guard installHandler() else{return "Could not register global shortcuts."}
         clear();suspended=false
+        var unavailable:[String]=[]
         var id:UInt32=10
         for role in ShortcutRole.allCases {for binding in next[role] {
-            if binding.isFn{roles[Self.fnID]=role;continue}
+            if binding.isModifierOnly {
+                modifierBindings[id]=Set(binding.physicalModifiers)
+                roles[id]=role;id+=1;continue
+            }
             var ref:EventHotKeyRef?
             let result=RegisterEventHotKey(binding.keyCode,binding.modifiers,EventHotKeyID(signature:Self.signature,id:id),GetApplicationEventTarget(),0,&ref)
-            guard result==noErr,let ref else {clear();suspended=true;return "\(binding.display) is unavailable. It may be used by another app or macOS."}
+            guard result==noErr,let ref else {
+                if allowPartial{unavailable.append(binding.display);continue}
+                clear();suspended=true;return "\(binding.display) is unavailable. It may be used by another app or macOS."
+            }
             refs[id]=ref;roles[id]=role;id+=1
         }}
         // If another app or an existing binding owns the recovery chord,
@@ -116,15 +425,39 @@ final class GlobalShortcutRouter {
             var recovery:EventHotKeyRef?
             if RegisterEventHotKey(recoveryCode,recoveryModifiers,EventHotKeyID(signature:Self.signature,id:Self.recoverID),GetApplicationEventTarget(),0,&recovery)==noErr, let recovery {refs[Self.recoverID]=recovery}
         }
-        config=next;refreshPermissions();return nil
+        config=next;refreshPermissions()
+        return unavailable.isEmpty ? nil:"Unavailable: \(unavailable.joined(separator:" · ")). Other shortcuts are still enabled."
     }
     func refreshPermissions(){
-        guard !suspended,roles[Self.fnID] != nil,AXIsProcessTrusted() else {removeFn();return}
-        if fnGlobal != nil{return}
-        fnGlobal=NSEvent.addGlobalMonitorForEvents(matching:.flagsChanged){[weak self] event in self?.receiveFn(event)}
-        fnLocal=NSEvent.addLocalMonitorForEvents(matching:.flagsChanged){[weak self] event in self?.receiveFn(event);return event}
+        if !suspended,CGPreflightPostEventAccess() {headset.start()} else {headset.stop()}
+        guard !suspended,!modifierBindings.isEmpty else {removeModifierMonitoring();return}
+        if modifierLocal==nil {
+            modifierLocal=NSEvent.addLocalMonitorForEvents(matching:.flagsChanged){[weak self] event in
+                self?.receiveModifier(event);return event
+            }
+        }
+        guard AXIsProcessTrusted() || CGPreflightListenEventAccess() else {
+            if let modifierGlobal{NSEvent.removeMonitor(modifierGlobal);self.modifierGlobal=nil;releaseModifiers()}
+            return
+        }
+        if modifierGlobal==nil {
+            modifierGlobal=NSEvent.addGlobalMonitorForEvents(matching:.flagsChanged){[weak self] event in self?.receiveModifier(event)}
+        }
     }
-    private func receiveFn(_ event:NSEvent){guard event.keyCode==UInt16(kVK_Function) else{return};receive(Self.fnID,down:event.modifierFlags.contains(.function))}
+    private func receiveModifier(_ event:NSEvent){
+        handleModifier(code:UInt32(event.keyCode),flags:event.modifierFlags)
+    }
+    func handleModifier(code:UInt32,flags:NSEvent.ModifierFlags){
+        guard !suspended,let down=modifierState.update(code:code,flags:flags) else{return}
+        // Release existing modifier shortcuts first. Never start a subset
+        // merely because a larger combination is being released.
+        for (id,keys) in modifierBindings where pressed.contains(id) && keys != modifierState.pressed {
+            receive(id,down:false)
+        }
+        if down,let match=modifierBindings.first(where:{$0.value==modifierState.pressed}) {
+            receive(match.key,down:true)
+        }
+    }
     private func receive(_ id:UInt32,down:Bool){
         if id==Self.escapeID {if down{onCancel()};return}
         if id==Self.recoverID {if !suspended && !down{onRecover()};return}
@@ -134,6 +467,22 @@ final class GlobalShortcutRouter {
     }
     func reserveEscape(){guard escape==nil,installHandler() else{return};RegisterEventHotKey(UInt32(kVK_Escape),0,EventHotKeyID(signature:Self.signature,id:Self.escapeID),GetApplicationEventTarget(),0,&escape)}
     func releaseEscape(){if let escape{UnregisterEventHotKey(escape);self.escape=nil}}
-    private func removeFn(){if let fnGlobal{NSEvent.removeMonitor(fnGlobal)};if let fnLocal{NSEvent.removeMonitor(fnLocal)};fnGlobal=nil;fnLocal=nil;pressed.remove(Self.fnID);if activeHold==Self.fnID{activeHold=nil;onHoldUp()}}
-    private func clear(){for ref in refs.values{UnregisterEventHotKey(ref)};refs.removeAll();roles.removeAll();removeFn();pressed.removeAll();activeHold=nil}
+    private func releaseModifiers(){
+        modifierState.clear()
+        for id in modifierBindings.keys {
+            pressed.remove(id)
+            if activeHold==id{activeHold=nil;onHoldUp()}
+        }
+    }
+    private func removeModifierMonitoring(){
+        if let modifierGlobal{NSEvent.removeMonitor(modifierGlobal)}
+        if let modifierLocal{NSEvent.removeMonitor(modifierLocal)}
+        modifierGlobal=nil;modifierLocal=nil;releaseModifiers()
+    }
+    private func clear(){
+        headset.stop()
+        for ref in refs.values{UnregisterEventHotKey(ref)}
+        refs.removeAll();removeModifierMonitoring();modifierBindings.removeAll()
+        roles.removeAll();pressed.removeAll();activeHold=nil
+    }
 }

@@ -101,9 +101,9 @@ import CoreText
         defer {
             if let original { defaults.set(original,forKey:key) } else { defaults.removeObject(forKey:key) }
         }
-        var started=0,stopped=0,cancelled=0,opened=0
+        var started=0,stopped=0,cancelled=0
         let bar=RecordingBar(meter:AudioLevelMeter(),primary:{started+=1},stop:{stopped+=1},
-                             cancel:{cancelled+=1},openApp:{opened+=1})
+                             cancel:{cancelled+=1})
         func wait(_ seconds:Double) { RunLoop.main.run(until:Date(timeIntervalSinceNow:seconds)) }
         bar.setEnabled(true)
         defer { bar.setEnabled(false) }
@@ -111,7 +111,7 @@ import CoreText
         let surface=panel.contentView as! BarSurface
         assert(panel.isVisible && !panel.canBecomeKey && !panel.canBecomeMain)
         surface.onAction(.primary);surface.onAction(.secondary)
-        assert(started==1 && opened==1)
+        assert(started==2)
         bar.show(.starting(handsFree:true))
         wait(0.16)
         bar.show(.listening(handsFree:true))

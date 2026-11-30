@@ -44,8 +44,11 @@ final class FlowModel: ObservableObject {
     @Published var shortcutStatus=""
     struct CaptureTarget:Equatable {let role:ShortcutRole;let index:Int?}
     @Published var shortcutCapture:CaptureTarget?
+    @Published var shortcutLiveLabels:[String]=[]
+    @Published var shortcutTesting=false
+    @Published var shortcutTestResult=""
     private var shortcutMonitor:Any?
-    private var capturingFn=false
+    private var shortcutReader=ShortcutCaptureReader()
     private var shortcutsApplied=false
     private var createdAt=ProfileStore.stamp()
     private var toastWork:DispatchWorkItem?
@@ -57,6 +60,7 @@ final class FlowModel: ObservableObject {
     var onPreviewBar:()->Void = {}
     var onShortcutSuspend:()->Void = {}
     var onShortcutApply:(ShortcutConfiguration)->String? = {_ in nil}
+    var onShortcutRestore:(ShortcutConfiguration)->String? = {_ in nil}
 
     init(store:ProfileStore) {
         self.store=store
@@ -115,30 +119,47 @@ final class FlowModel: ObservableObject {
     }
     func captureShortcut(_ role:ShortcutRole,index:Int?){
         stopCapture();shortcutError="";shortcutCapture=CaptureTarget(role:role,index:index)
+        beginShortcutMonitor()
+    }
+    func testKeyboard(){
+        if shortcutTesting{stopCapture();return}
+        stopCapture();shortcutError="";shortcutTestResult="";shortcutTesting=true
+        beginShortcutMonitor()
+    }
+    func useShortcutPreset(_ binding:ShortcutBinding){acceptShortcut(binding)}
+    private func beginShortcutMonitor(){
         shortcutMonitor=NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp,.flagsChanged]){[weak self] event in
-            guard let self,self.shortcutCapture != nil else{return event}
-            if event.type == .flagsChanged {
-                if event.keyCode == 63 {if event.modifierFlags.contains(.function){self.capturingFn=true}else if self.capturingFn{self.acceptShortcut(.fn)}}
-                return nil
+            guard let self,self.shortcutCapture != nil || self.shortcutTesting else{return event}
+            switch self.shortcutReader.event(event) {
+            case .none: break
+            case .changed(let labels):
+                self.shortcutError="";self.shortcutLiveLabels=labels
+            case .complete(let binding):
+                if self.shortcutTesting {
+                    self.shortcutTestResult=binding.display
+                    self.shortcutReader=ShortcutCaptureReader();self.shortcutLiveLabels=[]
+                }else{self.acceptShortcut(binding)}
+            case .cancel: self.stopCapture();self.shortcutError=""
+            case .error(let error):
+                self.shortcutError=error;self.shortcutReader=ShortcutCaptureReader();self.shortcutLiveLabels=[]
             }
-            if event.type == .keyUp{return nil}
-            if event.keyCode == 53 {self.stopCapture();self.shortcutError="";return nil}
-            if event.isARepeat{return nil}
-            if self.capturingFn {
-                self.capturingFn=false;self.shortcutError="Use Fn alone, or Control, Option or Command with another key.";return nil
-            }
-            if let key=ShortcutBinding.capture(event){self.acceptShortcut(key)};return nil
+            return nil
         }
     }
     private func acceptShortcut(_ binding:ShortcutBinding){
-        guard let target=shortcutCapture else{return};if let error=binding.validationError{shortcutError=error;return}
+        guard let target=shortcutCapture else{return}
+        if let error=binding.validationError{shortcutError=error;shortcutReader=ShortcutCaptureReader();shortcutLiveLabels=[];return}
         var next=shortcutDraft;var entries=next[target.role]
         if let index=target.index,entries.indices.contains(index){entries[index]=binding}else{entries.append(binding)}
         next[target.role]=entries
-        if let error=next.validationError{shortcutError=error;return}
+        if let error=next.validationError{shortcutError=error;shortcutReader=ShortcutCaptureReader();shortcutLiveLabels=[];return}
         shortcutDraft=next;shortcutError="";stopCapture()
     }
-    func stopCapture(){if let shortcutMonitor{NSEvent.removeMonitor(shortcutMonitor)};shortcutMonitor=nil;shortcutCapture=nil;capturingFn=false}
+    func stopCapture(){
+        if let shortcutMonitor{NSEvent.removeMonitor(shortcutMonitor)}
+        shortcutMonitor=nil;shortcutCapture=nil;shortcutTesting=false
+        shortcutReader=ShortcutCaptureReader();shortcutLiveLabels=[]
+    }
     func removeShortcut(_ role:ShortcutRole,index:Int){stopCapture();var entries=shortcutDraft[role];guard entries.indices.contains(index) else{return};entries.remove(at:index);shortcutDraft[role]=entries;shortcutError=""}
     func resetShortcuts(){stopCapture();shortcutDraft = .defaults;shortcutError=""}
     func applyShortcutDraft(){
@@ -150,7 +171,7 @@ final class FlowModel: ObservableObject {
         }
         shortcutsApplied=true;shortcutStatus="";shortcutEditorOpen=false
     }
-    func endShortcutEditing(){stopCapture();if !shortcutsApplied{shortcutStatus=onShortcutApply(shortcutConfig) ?? ""};shortcutsApplied=false;shortcutError=""}
+    func endShortcutEditing(){stopCapture();if !shortcutsApplied{shortcutStatus=onShortcutRestore(shortcutConfig) ?? ""};shortcutsApplied=false;shortcutError=""}
     func setHistory(_ enabled:Bool,clear:Bool=false){if change({p in var s=p["settings"] as? [String:Any] ?? [:];s["saveHistory"]=enabled;p["settings"]=s;if clear{p["history"]=[]}}){onConfig()}}
     func recordTranscript(_ raw:String,duration:Int)->(text:String,saved:Bool){do{let result=try store.transcript(raw,duration:duration);reload();return result}catch{notify("Transcript could not be saved");return(raw,false)}}
     func copy(_ text:String){NSPasteboard.general.clearContents();NSPasteboard.general.setString(text,forType:.string);notify("Copied")}

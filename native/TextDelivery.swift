@@ -5,7 +5,7 @@ import os
 
 /// User-initiated insertion only. No field text, window titles, or credentials are read.
 enum TextDelivery {
-    enum Result { case confirmed, dispatched, unavailable }
+    enum Result { case confirmed, dispatched, submissionSkipped, unavailable }
     enum FieldKind: Equatable { case editable, opaque, rejected }
     struct Target {
         let pid: pid_t
@@ -164,23 +164,23 @@ enum TextDelivery {
         return sameDestination(t, current, compareSelection: true)
     }
 
-    static func insert(_ text: String, into target: Target?, completion: @escaping (Result) -> Void) {
+    static func insert(_ text: String, into target: Target?, submit: Bool = false, completion: @escaping (Result) -> Void) {
         guard let target, !text.isEmpty, stillFocused(target) else { log.info("Destination unavailable"); completion(.unavailable); return }
         // Use the application's native Paste action for every framework. AX
         // selected-text writes can claim success without updating rich editors.
-        paste(text, target: target, deadline: Date().addingTimeInterval(maximumClipboardHold + 1), completion: completion)
+        paste(text, target: target, submit: submit, deadline: Date().addingTimeInterval(maximumClipboardHold + 1), completion: completion)
     }
 
     private static func modifiersReleased() -> Bool {
         let flags = CGEventSource.flagsState(.combinedSessionState)
         return flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]).isEmpty
     }
-    private static func paste(_ text: String, target: Target, deadline: Date, completion: @escaping (Result) -> Void) {
+    private static func paste(_ text: String, target: Target, submit: Bool, deadline: Date, completion: @escaping (Result) -> Void) {
         guard stillFocused(target), Date() < deadline, CGPreflightPostEventAccess() else { completion(.unavailable); return }
         // Don't overwrite an earlier in-flight paste. Serialize clipboard leases.
         if let current = lease, NSPasteboard.general.changeCount != current.ownChange { finish(current, restore: false) }
         if lease != nil || !modifiersReleased() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { paste(text, target: target, deadline: deadline, completion: completion) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { paste(text, target: target, submit: submit, deadline: deadline, completion: completion) }
             return
         }
         let board = NSPasteboard.general
@@ -195,12 +195,44 @@ enum TextDelivery {
         down.flags = .maskCommand; up.flags = .maskCommand
         let pending = PasteLease(snapshot: snapshot, ownChange: own, target: target)
         lease = pending
-        // Exactly one paste pair to the captured foreground process. No Return.
+        // Exactly one paste pair to the captured foreground process.
         down.postToPid(target.pid); up.postToPid(target.pid)
         log.info("Paste dispatched; clipboard lease started")
         poll(pending)
         // Dispatch does not prove that the renderer processed the event yet.
-        completion(.dispatched)
+        if submit {submitAfterPaste(pending, completion: completion)}
+        else {completion(.dispatched)}
+    }
+
+    /// Give the editor time to process Paste, then recheck the original target.
+    /// Opaque editors may not expose a caret, so use the stable destination
+    /// and a short delay when there is no selection available to confirm Paste.
+    private static func submitAfterPaste(_ pending: PasteLease, completion: @escaping (Result) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            guard let current=capture(requestElectronAX:false),
+                  sameDestination(pending.target,current,compareSelection:false),
+                  pending.confirmed || (lease === pending && NSPasteboard.general.changeCount==pending.ownChange) else {
+                completion(.submissionSkipped);return
+            }
+            let elapsed=Date().timeIntervalSince(pending.started)
+            let hasCaret=pending.target.selection != nil && current.selection != nil
+            let ready=pending.confirmed || (!hasCaret && elapsed>=0.5)
+            guard ready,modifiersReleased() else {
+                if elapsed<2 {submitAfterPaste(pending,completion:completion)}
+                else {completion(.submissionSkipped)}
+                return
+            }
+            guard CGPreflightPostEventAccess(),
+                  let source=CGEventSource(stateID:.privateState),
+                  let down=CGEvent(keyboardEventSource:source,virtualKey:CGKeyCode(kVK_Return),keyDown:true),
+                  let up=CGEvent(keyboardEventSource:source,virtualKey:CGKeyCode(kVK_Return),keyDown:false) else {
+                completion(.submissionSkipped);return
+            }
+            down.flags=[];up.flags=[]
+            down.postToPid(pending.target.pid);up.postToPid(pending.target.pid)
+            log.info("Headset Return dispatched")
+            completion(.dispatched)
+        }
     }
 
     private static func poll(_ pending: PasteLease) {
@@ -210,6 +242,7 @@ enum TextDelivery {
             if let original = pending.target.selection, let now = capture(requestElectronAX: false),
                sameDestination(pending.target, now, compareSelection: false), let after = now.selection,
                original.location != after.location || original.length != after.length {
+                pending.confirmed=true
                 log.info("Paste confirmed by selection change"); finish(pending, restore: true); return
             }
             if Date().timeIntervalSince(pending.started) >= maximumClipboardHold { finish(pending, restore: true); return }
@@ -229,6 +262,7 @@ enum TextDelivery {
         let ownChange: Int
         let target: Target
         let started = Date()
+        var confirmed = false
         init(snapshot: ClipboardSnapshot, ownChange: Int, target: Target) { self.snapshot = snapshot; self.ownChange = ownChange; self.target = target }
     }
 }

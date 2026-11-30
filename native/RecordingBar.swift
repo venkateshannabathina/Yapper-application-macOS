@@ -13,7 +13,6 @@ final class RecordingBar {
     private let primary: () -> Void
     private let stop: () -> Void
     private let cancel: () -> Void
-    private let openApp: () -> Void
     private var timer: Timer?
     private var envelope = FlowBarEnvelope()
     private var mode: Mode = .resting
@@ -42,8 +41,8 @@ final class RecordingBar {
     private var dragOpacityAtRelease = 1.0
 
     init(meter: AudioLevelMeter, primary: @escaping () -> Void, stop: @escaping () -> Void,
-         cancel: @escaping () -> Void, openApp: @escaping () -> Void = {}) {
-        self.meter=meter;self.primary=primary;self.stop=stop;self.cancel=cancel;self.openApp=openApp
+         cancel: @escaping () -> Void) {
+        self.meter=meter;self.primary=primary;self.stop=stop;self.cancel=cancel
         window.level = .floating
         dragWindow.level = .screenSaver
         window.contentView=view;dragWindow.contentView=dragView
@@ -236,7 +235,7 @@ final class RecordingBar {
     }
     private func perform(_ action: BarSurface.Action) {
         switch mode {
-        case .resting: if action == .secondary { openApp() } else if action == .primary { primary() }
+        case .resting: if action == .secondary || action == .primary { primary() }
         case .starting: if action == .cancel || action == .finish { cancel() }
         case .listening:
             if action == .cancel { cancel() } else if action == .finish || action == .primary { stop() }

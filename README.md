@@ -21,6 +21,7 @@ For distribution outside the App Store, obtain a Developer ID Application certif
 - White rounded portrait frame, macOS traffic lights, serif transcripts, a six-dot history scroll control with no duplicate native scrollbar, a curved bottom-right resize grip that preserves the 8:11 ratio, and a small shortcut hint.
 - Dictate opens directly to history with a single copy action per transcript. No search, account, greeting, name, metrics or promotional card.
 - Native speech recognition, editable push-to-talk and hands-free shortcuts (defaults Fn and Control + Option + Shift + D), Escape cancellation, recording indicator, and Accessibility text insertion when permitted.
+- Wired headset middle-button dictation: hold to record, release to transcribe, paste and send Return to the original focused editor. Yapper claims the supported headset remote while it runs to suppress Siri and music playback, relays volume controls to macOS, and leaves Fn dictation available. The headset must expose separate press/release HID reports; some headsets send only a short click or handle long presses internally.
 - Settings → Shortcuts → Change opens a native editor with up to four key bindings per mode, Fn alone support, validation, reset, and local persistence.
 - Native floating recording bar with hover expansion, tooltips, ten-bar audio meter, processing spinner, and animated edge docking. See `RECORDING_BAR.md`.
 - Existing local vocabulary and style data remain compatible with the native formatter, but their separate screens are no longer exposed.
@@ -41,7 +42,7 @@ For distribution outside the App Store, obtain a Developer ID Application certif
 
 Data flow: microphone → Apple Speech → transcript formatting → history (if enabled) → insertion or copy recovery. No microphone recording is written to disk by Yapper. Apple Speech may use an online service for languages without on-device support.
 
-See `SYSTEM_WIDE_DICTATION.md` for the reference findings, architecture and cross-app acceptance tests. The shortcuts editor supports Fn alone.
+See `SYSTEM_WIDE_DICTATION.md` for the reference findings, architecture and cross-app acceptance tests. Settings → Key access supports live shortcut capture and keyboard testing, standalone left/right modifiers, and ordinary keyboard chords on connected keyboards.
 
 Installed Yapper stores its own profile in `~/Library/Application Support/Yapper/profile.json`. It does not import prototype FlowDesk history or settings. The old FlowDesk profile remains untouched, and subsequent Yapper launches preserve the installed app's own history. The app does not read or modify a Wispr profile.
 

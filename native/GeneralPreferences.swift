@@ -25,8 +25,11 @@ struct GeneralPreferencesView: View {
         return state.microphones.first(where:{$0.uid == micUID})?.name ?? model.tr("Disconnected","未接続","కనెక్ట్ చేయబడలేదు")
     }
     private var shortcutName: String {
-        let hold = model.shortcutConfig.hold
-        if let key = hold.first(where:{$0.isFn}) ?? hold.first { let key = key.isFn ? "Fn" : key.display; return model.tr("Hold \(key) and speak.","\(key) を長押しして話す。","\(key) నొక్కి పట్టుకొని మాట్లాడండి.") }
+        let hold = model.shortcutConfig.hold.map{$0.isFn ? "Fn":$0.display}
+        if !hold.isEmpty {
+            let keys=hold.joined(separator:" / ")
+            return model.tr("Hold \(keys) and speak.","\(keys) を長押しして話す。","\(keys) నొక్కి పట్టుకొని మాట్లాడండి.")
+        }
         return model.tr("Choose a shortcut","ショートカットを選択","షార్ట్‌కట్ ఎంచుకోండి")
     }
     private func reloadMics() { state.microphones = Microphones.devices(); state.autoName = Microphones.defaultName }
@@ -35,7 +38,7 @@ struct GeneralPreferencesView: View {
             VStack(alignment:.leading,spacing:17) {
                 Text(model.tr("Settings","設定","సెట్టింగ్‌లు")).font(.system(size:23,weight:.semibold))
                 VStack(spacing:0) {
-                    row(model.tr("Shortcuts","ショートカット","షార్ట్‌కట్‌లు"), hint:shortcutName) {
+                    row(model.tr("Key access","キーアクセス","కీ యాక్సెస్"), hint:shortcutName) {
                         changeButton { model.editShortcuts() }.disabled(busy)
                     }
                     separator

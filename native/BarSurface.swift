@@ -121,7 +121,7 @@ final class BarSurface: NSView {
     private func text(for kind: Tooltip) -> String {
         switch kind {
         case .dictate: return shortcut.isEmpty ? "Dictate" : "Dictate "+shortcut
-        case .secondary: return "Open Yapper"
+        case .secondary: return "Hands-free"
         case .finish: return "Finish and paste"
         case .cancel: return "Cancel"
         }

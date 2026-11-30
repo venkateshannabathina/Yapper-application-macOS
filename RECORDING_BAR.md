@@ -9,7 +9,7 @@ Sources:
 - https://docs.wisprflow.ai/articles/6391241694-use-flow-hands-free
 - https://docs.wisprflow.ai/articles/2012729330-why-your-dictation-was-cancelled-tap-vs-hold-and-interrupted-starts
 
-Yapper draws its own controls in AppKit using the measured geometry and timing. The tooltip uses the openly licensed Figtree font, distributed with its SIL Open Font License. Its secondary ring opens Yapper's home window.
+Yapper draws its own controls in AppKit using the measured geometry and timing. The tooltip uses the openly licensed Figtree font, distributed with its SIL Open Font License. Its secondary ring starts hands-free dictation without opening the home window.
 
 ## Architecture
 

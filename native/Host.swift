@@ -75,6 +75,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onPreviewBar={ [weak self] in self?.voice.previewBar();self?.model.notify("Bar preview · no microphone") }
         model.onShortcutSuspend={ [weak self] in self?.voice.suspendShortcuts() }
         model.onShortcutApply={ [weak self] config in self?.voice.installShortcuts(config) }
+        model.onShortcutRestore={ [weak self] config in self?.voice.installShortcuts(config,allowPartial:true) }
         window=FlowDeskWindow(contentRect:NSRect(x:0,y:0,width:510,height:700),
                         styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
         window.contentMinSize=NSSize(width:360,height:495)
@@ -97,9 +98,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 model.beginOnboarding(at:.permissions)
             }
         }
-        voice.openApp = { [weak self] in self?.showHome() }
         syncVoice()
-        if !model.onboardingOpen {model.shortcutStatus=voice.installShortcuts(model.shortcutConfig) ?? ""}
+        if !model.onboardingOpen {model.shortcutStatus=voice.installShortcuts(model.shortcutConfig,allowPartial:true) ?? ""}
         window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
 
@@ -113,7 +113,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if !onboardingShortcutsSuspended {voice.suspendShortcuts();onboardingShortcutsSuspended=true}
             } else if onboardingShortcutsSuspended {
                 onboardingShortcutsSuspended=false
-                model.shortcutStatus=voice.installShortcuts(model.shortcutConfig) ?? ""
+                model.shortcutStatus=voice.installShortcuts(model.shortcutConfig,allowPartial:true) ?? ""
             } else {voice.refreshShortcutPermissions()}
         }
     }

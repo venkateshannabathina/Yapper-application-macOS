@@ -18,7 +18,7 @@ final class Dictation: NSObject {
     private let onState: (String, String) -> Void
     private let onFinal: (String, UUID) -> Void
     private enum Phase { case idle, requesting, recording, processing, delivering }
-    private enum Trigger { case button, hold, handsFree }
+    private enum Trigger { case button, hold, handsFree, headset }
     private var trigger = Trigger.button
     private var phase = Phase.idle
     private var generation = UUID()
@@ -37,19 +37,21 @@ final class Dictation: NSObject {
     private var assembled = ""
     private var failedChunks = 0
     private var deliveryWarning = ""
+    private var submitOnDelivery = false
     private var target: TextDelivery.Target?
     private var deliveryID: UUID?
     private var recoveryText = ""
     private var lastTranscript = ""
     private var recoveryPanel: NSPanel?
     private let meter=AudioLevelMeter()
-    private lazy var recordingBar=RecordingBar(meter:meter,primary:{[weak self] in self?.toggleHandsFree()},stop:{[weak self] in self?.stop()},cancel:{[weak self] in self?.cancel()},openApp:{[weak self] in self?.openApp()})
-    var openApp: () -> Void = {}
+    private lazy var recordingBar=RecordingBar(meter:meter,primary:{[weak self] in self?.toggleHandsFree()},stop:{[weak self] in self?.stop()},cancel:{[weak self] in self?.cancel()})
     private var previewWork:DispatchWorkItem?
     private lazy var shortcuts:GlobalShortcutRouter={
         let router=GlobalShortcutRouter()
         router.onHoldDown={ [weak self] in guard let self,self.phase == .idle else{return false};self.begin(.hold);return true }
         router.onHoldUp={ [weak self] in if self?.trigger == .hold{self?.stop()} }
+        router.onHeadsetDown={ [weak self] in guard let self,self.phase == .idle else{return false};self.begin(.headset);return true }
+        router.onHeadsetUp={ [weak self] in if self?.trigger == .headset{self?.stop()} }
         router.onToggle={ [weak self] in self?.toggleHandsFree() }
         router.onCancel={ [weak self] in self?.cancel() }
         router.onRecover={ [weak self] in self?.pasteLastTranscript() }
@@ -63,9 +65,12 @@ final class Dictation: NSObject {
     deinit { finalDeadline?.cancel();stopAudio();task?.cancel() }
 
     func start() { begin(.button) }
-    func installShortcuts(_ config:ShortcutConfiguration)->String? {
-        recordingBar.setShortcutLabel((config.hold.first ?? config.handsFree.first)?.display ?? "")
-        return shortcuts.configure(config)
+    func installShortcuts(_ config:ShortcutConfiguration,allowPartial:Bool=false)->String? {
+        let status=shortcuts.configure(config,allowPartial:allowPartial)
+        if status==nil || allowPartial {
+            recordingBar.setShortcutLabel((config.hold.first ?? config.handsFree.first)?.display ?? "")
+        }
+        return status
     }
     func suspendShortcuts(){shortcuts.suspend()}
     func refreshShortcutPermissions(){shortcuts.refreshPermissions()}
@@ -81,6 +86,7 @@ final class Dictation: NSObject {
         recoveryPanel?.orderOut(nil)
         recoveryText = ""
         deliveryWarning = ""
+        submitOnDelivery = false
         recordingBar.suppress(false)
         trigger = source
         let id = UUID()
@@ -88,7 +94,7 @@ final class Dictation: NSObject {
         phase = .requesting
         target = TextDelivery.capture()
         reserveEscape()
-        recordingBar.show(.starting(handsFree:source != .hold))
+        recordingBar.show(.starting(handsFree:source == .button || source == .handsFree))
         onState("requesting", "Checking microphone and speech access…")
         switch SFSpeechRecognizer.authorizationStatus() {
         case .authorized: checkMicrophone(id)
@@ -258,6 +264,7 @@ final class Dictation: NSObject {
             return
         }
         resetSession()
+        submitOnDelivery = trigger == .headset && missing == 0
         if missing > 0 {
             deliveryWarning = "Some audio could not be recognized. The available transcript was saved."
         }
@@ -331,6 +338,7 @@ final class Dictation: NSObject {
     func finishInHub(_ id: UUID) {
         guard phase == .delivering, deliveryID == id else { return }
         deliveryID = nil; target = nil; phase = .idle
+        submitOnDelivery = false
         let warning = deliveryWarning; deliveryWarning = ""
         recordingBar.show(.resting); onState("idle", warning)
     }
@@ -344,6 +352,7 @@ final class Dictation: NSObject {
     func pasteLastTranscript() {
         guard phase == .idle, !lastTranscript.isEmpty else { return }
         let text = lastTranscript, id = UUID()
+        submitOnDelivery = false
         recoveryPanel?.orderOut(nil); recoveryText = ""; recordingBar.suppress(false)
         target = TextDelivery.capture()
         phase = .delivering; deliveryID = id
@@ -356,8 +365,9 @@ final class Dictation: NSObject {
         guard phase == .delivering, deliveryID == id else { return }
         let destination = target
         target = nil
-        TextDelivery.insert(text, into: destination) { [weak self] outcome in
+        TextDelivery.insert(text, into: destination, submit: submitOnDelivery) { [weak self] outcome in
             guard let self, self.deliveryID == id else { return }
+            if outcome == .submissionSkipped {self.deliveryWarning = "Text pasted. Press Enter to submit."}
             self.finishInHub(id)
             let accepted = outcome != .unavailable
             if !accepted { self.showRecovery(text) }
@@ -407,6 +417,7 @@ final class Dictation: NSObject {
     func testInsertion() {
         guard phase == .idle else { return }
         let text = "Yapper insertion test."
+        submitOnDelivery = false
         if !AXIsProcessTrusted() { showRecovery(text); return }
         phase = .delivering
         let id = UUID(); deliveryID = id

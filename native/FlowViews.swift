@@ -175,7 +175,7 @@ private struct PreferencesView:View {
     let languages=[("en-US","English (United States)"),("en-IN","English (India)"),("en-GB","English (United Kingdom)"),("hi-IN","Hindi"),("ja-JP","Japanese"),("fr-FR","French"),("de-DE","German"),("es-ES","Spanish")]
     var body:some View {ScrollView{VStack(alignment:.leading,spacing:0){
         Text("Settings").font(.system(size:22,weight:.semibold)).padding(.bottom,16)
-        section("Shortcuts")
+        section("Key access")
         row("Push to talk",hint:model.shortcutConfig.hold.map(\.display).joined(separator:" · ").isEmpty ? "Not assigned":model.shortcutConfig.hold.map(\.display).joined(separator:" · ")){Button("Change",action:model.editShortcuts).controlSize(.small).disabled(model.recording || model.waiting)}
         row("Hands-free",hint:model.shortcutConfig.handsFree.map(\.display).joined(separator:" · ").isEmpty ? "Not assigned":model.shortcutConfig.handsFree.map(\.display).joined(separator:" · ")){Button("Change",action:model.editShortcuts).controlSize(.small).disabled(model.recording || model.waiting)}
         if !model.shortcutStatus.isEmpty{Text(model.shortcutStatus).font(.system(size:11)).foregroundStyle(.red).padding(.top,6)}
@@ -195,32 +195,135 @@ private struct PreferencesView:View {
 
 struct ShortcutEditorView:View {
     @ObservedObject var model:FlowModel
+    @State private var keyboardDevices:[String]=[]
+    private let captureTint=Color(red:0.59,green:0.40,blue:0.77)
+
     var body:some View{
         VStack(alignment:.leading,spacing:16){
-            HStack{Text("Shortcuts").font(.system(size:22,weight:.semibold));Spacer();Button{model.shortcutEditorOpen=false}label:{Image(systemName:"xmark").font(.system(size:16,weight:.medium)).frame(width:28,height:28)}.buttonStyle(.plain).accessibilityLabel("Close shortcuts")}
-            Text("Choose your preferred keys for dictation.").font(.system(size:13)).foregroundStyle(muted)
-            ScrollView{VStack(spacing:12){group(.hold,title:"Push to talk",detail:"Hold the shortcut while speaking.");group(.handsFree,title:"Hands-free mode",detail:"Press once to start, again to stop.")}.padding(.bottom,4)}
+            HStack{Text("Key access").font(.system(size:22,weight:.semibold));Spacer();Button{model.shortcutEditorOpen=false}label:{Image(systemName:"xmark").font(.system(size:16,weight:.medium)).frame(width:28,height:28)}.buttonStyle(.plain).accessibilityLabel("Close shortcuts")}
+            Text("Choose shortcuts using your Mac or external keyboard.").font(.system(size:13)).foregroundStyle(muted)
+            ScrollView{
+                VStack(spacing:12){
+                    keyboardAccess
+                    group(.hold,title:"Push to talk",detail:"Hold the shortcut while speaking.")
+                    group(.handsFree,title:"Hands-free mode",detail:"Press once to start, again to stop.")
+                }.padding(.bottom,4)
+            }
             if !model.shortcutError.isEmpty{Text(model.shortcutError).font(.system(size:12)).foregroundStyle(Color(red:0.72,green:0.16,blue:0.14)).fixedSize(horizontal:false,vertical:true)}
             HStack{Button("Reset to default",action:model.resetShortcuts).buttonStyle(.bordered);Spacer();Button("Done",action:model.applyShortcutDraft).buttonStyle(.borderedProminent).tint(.black).disabled(model.shortcutCapture != nil)}.controlSize(.large)
-        }.padding(22).frame(width:430,height:480).background(paper).foregroundStyle(ink)
+        }.padding(22).frame(width:430,height:560).background(paper).foregroundStyle(ink)
+            .onAppear{refreshAccess()}
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in refreshAccess()}
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)){_ in model.stopCapture()}
+    }
+    private var keyboardAccess:some View{
+        VStack(alignment:.leading,spacing:10){
+            HStack{
+                Label("Keyboard access",systemImage:"keyboard").font(.system(size:14,weight:.semibold))
+                Spacer()
+                Button(model.shortcutTesting ? "Stop test":"Test keyboard"){
+                    refreshAccess();model.testKeyboard()
+                }.buttonStyle(.bordered).controlSize(.small)
+            }
+            if !keyboardDevices.isEmpty{
+                Label(keyboardDevices.joined(separator:" · "),systemImage:"checkmark.circle")
+                    .font(.system(size:11)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+            }
+            if model.shortcutTesting{
+                VStack(alignment:.leading,spacing:8){
+                    HStack{
+                        if model.shortcutLiveLabels.isEmpty{
+                            Text("Press keys on either keyboard…").font(.system(size:12)).foregroundStyle(muted)
+                        }else{keys(model.shortcutLiveLabels,active:true)}
+                        Spacer()
+                    }.padding(9).background(dockSurface,in:RoundedRectangle(cornerRadius:8))
+                        .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(captureTint,lineWidth:1.5))
+                    if !model.shortcutTestResult.isEmpty{
+                        Label("Detected: "+model.shortcutTestResult,systemImage:"checkmark.circle.fill").font(.system(size:12)).foregroundStyle(.green)
+                    }
+                }
+            }else{
+                Text("Test the keys before assigning a shortcut. If your external Fn key sends no event, try Right Option / Alt or Right Control.").font(.system(size:11)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+            }
+            permission("Input Monitoring",granted:model.inputMonitoring){
+                model.stopCapture();model.requestInputMonitoring();openPrivacy("Privacy_ListenEvent")
+            }
+            permission("Accessibility",granted:model.accessibility){
+                model.stopCapture();model.requestAccessibility();openPrivacy("Privacy_Accessibility")
+            }
+            if !model.shortcutStatus.isEmpty{
+                Text(model.shortcutStatus).font(.system(size:11)).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
+            }
+        }.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(selection.opacity(0.48),in:RoundedRectangle(cornerRadius:13))
+    }
+    private func refreshAccess(){model.refreshPermissions();keyboardDevices=KeyboardDevices.names()}
+    private func permission(_ title:String,granted:Bool,action:@escaping()->Void)->some View{
+        HStack{
+            Text(title).font(.system(size:12));Spacer()
+            if granted{Label("Granted",systemImage:"checkmark").font(.system(size:11)).foregroundStyle(.green)}
+            else{Button("Allow…",action:action).buttonStyle(.bordered).controlSize(.small)}
+        }
+    }
+    private func openPrivacy(_ pane:String){
+        if let url=URL(string:"x-apple.systempreferences:com.apple.preference.security?"+pane){NSWorkspace.shared.open(url)}
     }
     private func group(_ role:ShortcutRole,title:String,detail:String)->some View{
         VStack(alignment:.leading,spacing:10){
             Text(title).font(.system(size:15,weight:.semibold));Text(detail).font(.system(size:12)).foregroundStyle(muted)
             ForEach(model.shortcutDraft[role].indices,id:\.self){index in
                 let binding=model.shortcutDraft[role][index]
+                let capturing=model.shortcutCapture==FlowModel.CaptureTarget(role:role,index:index)
                 HStack(spacing:8){
-                    if model.shortcutCapture==FlowModel.CaptureTarget(role:role,index:index){Text("Press a shortcut…").font(.system(size:12)).foregroundStyle(muted)}else{HStack(spacing:4){ForEach(binding.labels.indices,id:\.self){i in key(binding.labels[i])}}}
-                    Spacer()
-                    Button{model.captureShortcut(role,index:index)}label:{Image(systemName:"pencil").frame(width:24,height:24)}.buttonStyle(.plain).help("Edit shortcut").accessibilityLabel("Edit \(title) shortcut \(index+1)")
+                    if capturing{
+                        captureField
+                        Button("Cancel",action:model.stopCapture).font(.system(size:11)).buttonStyle(.plain)
+                    }else{
+                        Button{model.captureShortcut(role,index:index)}label:{
+                            HStack{keys(binding.labels);Spacer(minLength:4);Image(systemName:"pencil").frame(width:24,height:24)}
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).help("Edit shortcut").accessibilityLabel("Edit \(title) shortcut \(index+1)")
+                    }
                     Button{model.removeShortcut(role,index:index)}label:{Image(systemName:"trash").frame(width:24,height:24)}.buttonStyle(.plain).help("Remove shortcut").accessibilityLabel("Remove \(title) shortcut \(index+1)")
-                }.padding(8).background(dockSurface,in:RoundedRectangle(cornerRadius:9)).overlay(RoundedRectangle(cornerRadius:9).strokeBorder(line,lineWidth:1))
+                }.padding(8).background(dockSurface,in:RoundedRectangle(cornerRadius:9)).overlay(RoundedRectangle(cornerRadius:9).strokeBorder(capturing ? captureTint:line,lineWidth:capturing ? 1.5:1))
             }
-            if model.shortcutCapture==FlowModel.CaptureTarget(role:role,index:nil){HStack{Text("Press a shortcut…").font(.system(size:12)).foregroundStyle(muted);Spacer();Button("Cancel",action:model.stopCapture).buttonStyle(.plain)}.padding(9).background(dockSurface,in:RoundedRectangle(cornerRadius:9))}
-            else if model.shortcutDraft[role].count<4{Button{model.captureShortcut(role,index:nil)}label:{Label(model.shortcutDraft[role].isEmpty ? "Add shortcut":"Add another",systemImage:"plus").font(.system(size:12,weight:.medium)).padding(.vertical,4)}.buttonStyle(.plain).foregroundStyle(muted).accessibilityLabel("Add \(title) shortcut")}
-            if model.shortcutCapture?.role==role{Text("Press Fn alone or a key combination. Esc cancels.").font(.system(size:10)).foregroundStyle(muted)}
-            if model.shortcutDraft[role].contains(where:{$0.isFn}) && !model.accessibility{Text("Fn needs Accessibility permission to work globally.").font(.system(size:10)).foregroundStyle(muted)}
+            if model.shortcutCapture==FlowModel.CaptureTarget(role:role,index:nil){
+                HStack{captureField;Button("Cancel",action:model.stopCapture).font(.system(size:11)).buttonStyle(.plain)}.padding(9)
+                    .background(dockSurface,in:RoundedRectangle(cornerRadius:9))
+                    .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(captureTint,lineWidth:1.5))
+            }else if model.shortcutDraft[role].count<4{
+                Button{model.captureShortcut(role,index:nil)}label:{Label(model.shortcutDraft[role].isEmpty ? "Add shortcut":"Add another",systemImage:"plus").font(.system(size:12,weight:.medium)).padding(.vertical,4)}
+                    .buttonStyle(.plain).foregroundStyle(muted).accessibilityLabel("Add \(title) shortcut")
+            }
+            if model.shortcutCapture?.role==role{
+                Text("Press your keys together, then release to confirm. Esc cancels.").font(.system(size:11)).foregroundStyle(muted)
+                HStack(spacing:5){
+                    preset("Fn",.fn)
+                    preset("Right Alt",.rightOption)
+                    preset("Right Ctrl",.rightControl)
+                    preset("Ctrl + Space",.controlSpace)
+                }
+            }
+            if model.shortcutDraft[role].contains(where:{$0.isModifierOnly}) && !model.accessibility && !model.inputMonitoring{
+                Text("Allow keyboard access above to use modifier shortcuts outside Yapper.").font(.system(size:11)).foregroundStyle(muted)
+            }
         }.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(selection.opacity(0.48),in:RoundedRectangle(cornerRadius:13))
     }
-    private func key(_ label:String)->some View{Text(label).font(.system(size:12,weight:.medium)).padding(.horizontal,6).padding(.vertical,4).background(selection,in:RoundedRectangle(cornerRadius:5))}
+    private var captureField:some View{
+        HStack{
+            if model.shortcutLiveLabels.isEmpty{Text("Press keys…").font(.system(size:12)).foregroundStyle(muted)}
+            else{keys(model.shortcutLiveLabels,active:true)}
+            Spacer(minLength:0)
+        }
+    }
+    private func preset(_ title:String,_ binding:ShortcutBinding)->some View{
+        Button(title){model.useShortcutPreset(binding)}.font(.system(size:10,weight:.medium)).buttonStyle(.bordered).controlSize(.small)
+    }
+    private func keys(_ labels:[String],active:Bool=false)->some View{
+        HStack(spacing:4){ForEach(labels.indices,id:\.self){i in
+            Text(labels[i]).font(.system(size:11,weight:.medium)).lineLimit(1)
+                .padding(.horizontal,6).padding(.vertical,4)
+                .background(active ? captureTint.opacity(0.20):selection,in:RoundedRectangle(cornerRadius:5))
+                .foregroundStyle(active ? captureTint:ink)
+        }}
+    }
 }
