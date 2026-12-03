@@ -49,6 +49,8 @@ final class Dictation: NSObject {
     private let meter=AudioLevelMeter()
     private lazy var recordingBar=RecordingBar(meter:meter,primary:{[weak self] in self?.toggleHandsFree()},stop:{[weak self] in self?.stop()},cancel:{[weak self] in self?.cancel()})
     private var previewWork:DispatchWorkItem?
+    /// Ends an earbud-mic recording when the user stops talking (see `watchForSilence`).
+    private var silenceWatch: Timer?
     private lazy var bluetoothEarbuds:BluetoothEarbuds={
         let monitor=BluetoothEarbuds()
         monitor.onToggle={ [weak self] in self?.toggleBluetoothEarbuds() }
@@ -162,11 +164,13 @@ final class Dictation: NSObject {
                 }
             }
         }
-        // Earbud double-taps always record from a local mic: opening the earbuds' mic switches
-        // them to call mode, where the next double-tap goes to Siri instead of reaching Yapper.
-        // Every other trigger uses `chosen` (Auto prefers connected earphones).
+        // Every trigger records from `chosen` (Auto prefers connected earphones). Opening the
+        // earbuds' own mic puts them in call mode, where a second double-tap goes to Siri instead
+        // of Yapper, so an earbud-tap recording on the earbud mic ends itself when the user stops
+        // talking. Only when a non-Bluetooth mic is chosen does a tap start and stop it as before.
         let chosen = Microphones.resolve(microphoneUID)
-        if trigger == .bluetoothEarbuds {
+        let tapOnLocalMic = trigger == .bluetoothEarbuds && chosen?.isBluetooth != true
+        if tapOnLocalMic {
             guard let local=Microphones.bluetoothGestureInput(preferredUID:microphoneUID),
                   let microphone=LocalMicrophoneCapture(uid:local.uid,receive:receive) else {
                 fail("Bluetooth gestures require a local microphone. Connect a microphone and try again.")
@@ -197,6 +201,24 @@ final class Dictation: NSObject {
         phase = .recording
         showHUD("Listening")
         onState("recording", "Listening…")
+        if trigger == .bluetoothEarbuds && !tapOnLocalMic {
+            log.info("Earbud dictation on the earbud mic: \(chosen?.name ?? "-",privacy:.public); stops on silence")
+            watchForSilence(id)
+        }
+    }
+
+    /// Stops after 2 s of quiet once speech was heard; cancels if nothing is said within 10 s.
+    private func watchForSilence(_ id: UUID) {
+        let began = ProcessInfo.processInfo.systemUptime
+        var lastVoice: TimeInterval?
+        silenceWatch?.invalidate()
+        silenceWatch = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] timer in
+            guard let self, self.generation == id, self.phase == .recording else { timer.invalidate(); return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if self.meter.sample() > 0.35 { lastVoice = now }   // about -40 dB: speech, not room noise
+            if let heard = lastVoice, now - heard > 2.0 { timer.invalidate(); self.stop() }
+            else if lastVoice == nil, now - began > 10 { timer.invalidate(); self.cancel() }
+        }
     }
 
     private func drainChunks() {
@@ -308,6 +330,7 @@ final class Dictation: NSObject {
     func stop() {
         if phase == .requesting { cancel(); return }
         guard phase == .recording else { return }
+        silenceWatch?.invalidate(); silenceWatch = nil
         phase = .processing
         target = TextDelivery.atRelease(target)
         stopAudio()
@@ -336,6 +359,7 @@ final class Dictation: NSObject {
 
     private func resetSession() {
         generation = UUID()
+        silenceWatch?.invalidate(); silenceWatch = nil
         finalDeadline?.cancel()
         finalDeadline = nil
         stopAudio()

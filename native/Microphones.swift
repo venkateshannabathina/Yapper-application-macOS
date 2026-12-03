@@ -65,9 +65,10 @@ enum Microphones {
         if let earphones = all.first(where: { $0.isBluetooth }) { return earphones }
         return defaultID.flatMap { d in all.first { $0.id == d } }
     }
-    /// What an earbud double-tap records from: always a local mic (see Dictation.beginRecording).
+    /// What an earbud double-tap records from: the same mic as every other trigger, or a local
+    /// mic when the chosen one is missing (see Dictation.beginRecording).
     static func earbudTapInput(preferredUID: String) -> MicrophoneDevice? {
-        bluetoothGestureInput(preferredUID: preferredUID)
+        resolve(preferredUID) ?? bluetoothGestureInput(preferredUID: preferredUID)
     }
 
     /// Opening a Bluetooth microphone switches classic headsets into HFP,

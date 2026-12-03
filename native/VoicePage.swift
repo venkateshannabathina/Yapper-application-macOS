@@ -29,8 +29,8 @@ struct VoicePage: View {
             SettingsCard {
                 SettingsRow(title: "Microphone",
                             hint: selectedMicIsBluetooth
-                                ? "Fn, hold and hands-free record from your earbuds. Earbud double-taps record from your Mac's mic, because using the earbud mic makes the next double-tap open Siri."
-                                : "Auto uses your earphones' mic whenever they're connected, otherwise your Mac's mic. Earbud double-taps always use your Mac's mic, so the tap keeps working instead of opening Siri.") {
+                                ? "Every way of dictating records from your earbuds. After a double-tap, just stop talking: it ends by itself after 2 seconds of quiet (a second double-tap would open Siri while the earbud mic is on)."
+                                : "Auto uses your earphones' mic whenever they're connected, otherwise your Mac's mic. After an earbud double-tap, just stop talking: it ends by itself after 2 seconds of quiet.") {
                     Picker("Microphone", selection: Binding(get: { micUID },
                                                             set: { model.setSetting("microphoneUID", $0) })) {
                         Text(Microphones.resolve("").map { "Auto (\($0.name))" } ?? "Auto").tag("")
