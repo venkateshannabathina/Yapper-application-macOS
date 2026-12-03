@@ -9,7 +9,8 @@ struct DiskState {
         do { return try String(contentsOf: file, encoding: .utf8) }
         catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { return nil }
     }
-    func write(_ json: String, replacing revision: Int) throws {
+    /// `data` must be a version-1 profile whose revision is `revision + 1` (ProfileStore.change builds it).
+    func write(_ data: Data, replacing revision: Int) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let lock = open(folder.appendingPathComponent("profile.lock").path, O_CREAT | O_RDWR, 0o600)
         guard lock >= 0 else { throw CocoaError(.fileWriteNoPermission) }
@@ -22,9 +23,7 @@ struct DiskState {
             current = r
         } else { current = 0 }
         guard current == revision else { throw NSError(domain:"FlowDesk", code:1, userInfo:[NSLocalizedDescriptionKey:"The profile changed in another window. Try again."]) }
-        let next = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String:Any]
-        guard next?["revision"] as? Int == revision + 1, next?["version"] as? Int == 1 else { throw CocoaError(.fileReadCorruptFile) }
-        try Data(json.utf8).write(to: file, options: .atomic)
+        try data.write(to: file, options: .atomic)
     }
 }
 
@@ -41,26 +40,32 @@ struct ProfileStore {
     @discardableResult func change(_ update: (inout [String:Any])->Void) throws -> [String:Any] {
         var p = try load(); let revision = p["revision"] as? Int ?? 0
         update(&p); p["revision"] = revision + 1
-        let data = try JSONSerialization.data(withJSONObject:p)
-        try disk.write(String(decoding:data,as:UTF8.self),replacing:revision)
+        guard p["version"] as? Int == 1 else { throw CocoaError(.fileWriteUnknown) }
+        try disk.write(try JSONSerialization.data(withJSONObject:p),replacing:revision)
         return p
     }
     func initialize() throws { if try disk.read() == nil { try change{_ in} } }
-    static func stamp() -> String { ISO8601DateFormatter().string(from:Date()) }
+    // Created once: building an ISO8601DateFormatter costs far more than using one.
+    private static let plainDates = ISO8601DateFormatter()
+    private static let fractionalDates: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+    }()
+    static func stamp() -> String { plainDates.string(from:Date()) }
     static func date(_ value: String) -> Date {
-        let f=ISO8601DateFormatter(); f.formatOptions=[.withInternetDateTime,.withFractionalSeconds]
-        return f.date(from:value) ?? ISO8601DateFormatter().date(from:value) ?? Date.distantPast
+        fractionalDates.date(from:value) ?? plainDates.date(from:value) ?? Date.distantPast
     }
 
-    func transcript(_ raw: String, duration: Int) throws -> (text:String,saved:Bool) {
-        let p = try load(); let text = TranscriptProcessor.format(raw,profile:p)
-        guard !text.isEmpty, (p["settings"] as? [String:Any])?["saveHistory"] as? Bool == true else { return (text,false) }
-        try change { profile in
-            var h=profile["history"] as? [[String:Any]] ?? []
-            h.insert(["id":UUID().uuidString,"text":text,"createdAt":Self.stamp(),"durationMs":max(0,duration)],at:0)
-            profile["history"]=h
-        }
-        return (text,true)
+    /// Formats and (if history is on) saves a transcript. `profile` is the profile as now stored,
+    /// so callers can refresh without reading the file again.
+    func transcript(_ raw: String, duration: Int) throws -> (text:String,saved:Bool,profile:[String:Any]) {
+        var p = try load(); let revision = p["revision"] as? Int ?? 0
+        let text = TranscriptProcessor.format(raw,profile:p)
+        guard !text.isEmpty, (p["settings"] as? [String:Any])?["saveHistory"] as? Bool == true else { return (text,false,p) }
+        var h=p["history"] as? [[String:Any]] ?? []
+        h.insert(["id":UUID().uuidString,"text":text,"createdAt":Self.stamp(),"durationMs":max(0,duration)],at:0)
+        p["history"]=h; p["revision"]=revision + 1
+        try disk.write(try JSONSerialization.data(withJSONObject:p),replacing:revision)
+        return (text,true,p)
     }
 
     func saveNote(id:String,title:String,body:String,createdAt:String,kind:String="typed") throws {

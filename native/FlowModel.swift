@@ -17,7 +17,15 @@ struct NoteEntry: Identifiable {
 
 final class FlowModel: ObservableObject {
     let store: ProfileStore
-    @Published private(set) var profile:[String:Any]
+    @Published private(set) var profile:[String:Any] { didSet { rebuildLists() } }
+    /// Parsed once per profile change. Views read these on every refresh (live dictation text
+    /// refreshes several times a second), so they must not re-parse the whole history each time.
+    private(set) var history:[TranscriptEntry]=[]
+    private(set) var notes:[NoteEntry]=[]
+    private func rebuildLists() {
+        history=(profile["history"] as? [[String:Any]] ?? []).compactMap(TranscriptEntry.init).sorted{$0.date>$1.date}
+        notes=(profile["notes"] as? [[String:Any]] ?? []).compactMap(NoteEntry.init).sorted{if $0.pinned != $1.pinned{return $0.pinned};return $0.updatedAt>$1.updatedAt}
+    }
     @Published var page:FlowPage = .dictate
     @Published var speechState="idle"
     @Published var speechMessage=""
@@ -66,10 +74,9 @@ final class FlowModel: ObservableObject {
         self.store=store
         do {try store.initialize();profile=try store.load()}
         catch {profile=ProfileStore.initial;profileError="Local profile could not be opened. Its contents were preserved."}
+        rebuildLists()  // didSet doesn't run for assignments made in init
     }
     var settings:[String:Any]{profile["settings"] as? [String:Any] ?? [:]}
-    var history:[TranscriptEntry]{(profile["history"] as? [[String:Any]] ?? []).compactMap(TranscriptEntry.init).sorted{$0.date>$1.date}}
-    var notes:[NoteEntry]{(profile["notes"] as? [[String:Any]] ?? []).compactMap(NoteEntry.init).sorted{if $0.pinned != $1.pinned{return $0.pinned};return $0.updatedAt>$1.updatedAt}}
     var locale:String{settings["locale"] as? String ?? "en-US"}
     var theme:String{settings["theme"] as? String ?? "light"}
     var appLanguage:String{settings["appLanguage"] as? String ?? "en"}
@@ -174,7 +181,7 @@ final class FlowModel: ObservableObject {
     }
     func endShortcutEditing(){stopCapture();if !shortcutsApplied{shortcutStatus=onShortcutRestore(shortcutConfig) ?? ""};shortcutsApplied=false;shortcutError=""}
     func setHistory(_ enabled:Bool,clear:Bool=false){if change({p in var s=p["settings"] as? [String:Any] ?? [:];s["saveHistory"]=enabled;p["settings"]=s;if clear{p["history"]=[]}}){onConfig()}}
-    func recordTranscript(_ raw:String,duration:Int)->(text:String,saved:Bool){do{let result=try store.transcript(raw,duration:duration);reload();return result}catch{notify("Transcript could not be saved");return(raw,false)}}
+    func recordTranscript(_ raw:String,duration:Int)->(text:String,saved:Bool){do{let result=try store.transcript(raw,duration:duration);if result.saved{profile=result.profile};return(result.text,result.saved)}catch{notify("Transcript could not be saved");return(raw,false)}}
     func copy(_ text:String){NSPasteboard.general.clearContents();NSPasteboard.general.setString(text,forType:.string);notify("Copied")}
     func go(_ next:FlowPage){
         guard next != page else{return};if page == .scratchpad && !saveDraft(){return};page=next

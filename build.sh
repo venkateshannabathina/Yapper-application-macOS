@@ -42,6 +42,8 @@ else
 fi
 codesign --verify --strict "$app"
 if [ -d "$PWD/build/Yapper.app" ]; then
+    # Keep only the one build being replaced; older copies (~5 MB each) used to pile up forever.
+    rm -rf "$PWD"/build/previous.*
     previous=$(mktemp -d "$PWD/build/previous.XXXXXX")
     mv "$PWD/build/Yapper.app" "$previous/Yapper.app"
 fi
