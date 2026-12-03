@@ -30,7 +30,7 @@ struct ConversationView: View {
                     .toolbarTopEdge()
                 }
             } else {
-                DictationThread(transcripts: model.history)
+                DictationThread(transcripts: model.history.reversed())
             }
 
             if let notice = store.unavailableNotice {
@@ -73,8 +73,8 @@ private struct UserBubble: View {
     }
 }
 
-/// Yapper's dictated transcripts, newest first, shown as Siri user bubbles. A new dictation
-/// appears at the top and the thread scrolls up to it.
+/// Yapper's dictated transcripts, oldest first like a chat, shown as Siri user bubbles. A new
+/// dictation appears at the bottom and the thread scrolls down to it.
 private struct DictationThread: View {
     let transcripts: [TranscriptEntry]
 
@@ -108,9 +108,13 @@ private struct DictationThread: View {
                 }
                 .scrollIndicators(.automatic)
                 .toolbarTopEdge()
-                .onAppear { DispatchQueue.main.async { proxy.scrollTo(transcripts.first?.id, anchor: .top) } }
-                .onChange(of: transcripts.first?.id) { _, newest in
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
+                .onAppear { DispatchQueue.main.async { proxy.scrollTo(transcripts.last?.id, anchor: .bottom) } }
+                .onChange(of: transcripts.last?.id) { _, newest in
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(newest, anchor: .bottom) }
+                }
+                // An agent's summary arriving under the latest bubble makes it taller; keep it in view.
+                .onChange(of: transcripts.last?.reply?.summary) { _, _ in
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(transcripts.last?.id, anchor: .bottom) }
                 }
             }
         }
