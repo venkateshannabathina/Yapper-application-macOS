@@ -4,12 +4,15 @@ import SwiftUI
 
 struct VoicePage: View {
     @Environment(YapperSettingsStore.self) private var settings
-    @State private var microphones: [Microphone] = []
+    @EnvironmentObject private var model: FlowModel
+    @State private var microphones: [MicrophoneDevice] = []
     @State private var languagesOpen = false
 
+    private var busy: Bool { model.recording || model.waiting }
+    private var micUID: String { model.settings["microphoneUID"] as? String ?? "" }
     private var selectedMicIsBluetooth: Bool {
-        guard !settings.microphoneUID.isEmpty else { return false }
-        return microphones.first { $0.id == settings.microphoneUID }?.isBluetooth ?? false
+        guard !micUID.isEmpty else { return false }
+        return microphones.first { $0.uid == micUID }?.isBluetooth ?? false
     }
 
     var body: some View {
@@ -20,27 +23,28 @@ struct VoicePage: View {
                             hint: selectedMicIsBluetooth
                                 ? "Earbud mics lower your audio quality while recording. Your Mac's mic sounds better; earbud taps still work."
                                 : "Auto uses your Mac's microphone and keeps earbuds for listening and taps.") {
-                    Picker("Microphone", selection: $settings.microphoneUID) {
-                        Text("Auto").tag("")
+                    Picker("Microphone", selection: Binding(get: { micUID },
+                                                            set: { model.setSetting("microphoneUID", $0) })) {
+                        Text(Microphones.defaultName.map { "Auto (\($0))" } ?? "Auto").tag("")
                         if !microphones.isEmpty { Divider() }
-                        ForEach(microphones) { mic in
-                            Text(mic.name).tag(mic.id)
-                        }
-                        if !settings.microphoneUID.isEmpty,
-                           !microphones.contains(where: { $0.id == settings.microphoneUID }) {
-                            Text("Disconnected").tag(settings.microphoneUID)
+                        ForEach(microphones) { mic in Text(mic.name).tag(mic.uid) }
+                        if !micUID.isEmpty, !microphones.contains(where: { $0.uid == micUID }) {
+                            Text("Disconnected").tag(micUID)
                         }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .frame(maxWidth: 220)
                     .fixedSize()
+                    .disabled(busy)
                 }
                 SettingsRow(title: "Languages",
-                            hint: settings.languages.map(Languages.name).joined(separator: " · ")) {
+                            hint: model.preferredLanguages.map(Languages.name).joined(separator: " · ")) {
                     Button("Change") { languagesOpen = true }
                         .buttonStyle(SoftButtonStyle())
+                        .disabled(busy)
                 }
+                // Not connected to dictation yet (saved locally only).
                 SettingsRow(title: "Start and stop sounds",
                             hint: "Your only cue in hands-free mode, when you're not looking at the screen.") {
                     Toggle("Start and stop sounds", isOn: $settings.sounds)
@@ -48,26 +52,11 @@ struct VoicePage: View {
                 }
             }
         }
-        .onAppear { microphones = Microphone.all() }
-        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in microphones = Microphone.all() }
-        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in microphones = Microphone.all() }
-        .sheet(isPresented: $languagesOpen) { LanguagesSheet() }
-    }
-}
-
-struct Microphone: Identifiable, Hashable {
-    let id: String
-    let name: String
-    let isBluetooth: Bool
-
-    static func all() -> [Microphone] {
-        AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external],
-                                         mediaType: .audio, position: .unspecified)
-            .devices
-            .map { device in
-                let bluetooth = device.transportType == Int32(bitPattern: 0x626C7565) // 'blue'
-                return Microphone(id: device.uniqueID, name: device.localizedName, isBluetooth: bluetooth)
-            }
+        .onAppear { microphones = Microphones.devices() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            microphones = Microphones.devices()
+        }
+        .sheet(isPresented: $languagesOpen) { LanguagesSheet(model: model) }
     }
 }
 
@@ -86,7 +75,7 @@ enum Languages {
 }
 
 private struct LanguagesSheet: View {
-    @Environment(YapperSettingsStore.self) private var settings
+    @ObservedObject var model: FlowModel
     @Environment(\.dismiss) private var dismiss
     @State private var chosen: [String] = []
     @State private var query = ""
@@ -102,7 +91,7 @@ private struct LanguagesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Languages").font(Type.ui(20, .semibold))
-            Text("Pick every language you speak. Yapper listens for all of them.")
+            Text("Pick every language you speak. Yapper dictates in the first one; switch it any time.")
                 .font(Type.rowHint).foregroundStyle(Ink.muted)
             TextField("Search", text: $query).textFieldStyle(.roundedBorder)
             List(filtered, id: \.self) { lang in
@@ -119,16 +108,21 @@ private struct LanguagesSheet: View {
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Done") { settings.languages = chosen; dismiss() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(chosen.isEmpty)
+                Button("Done") {
+                    // Keep the current dictation language if it's still chosen; otherwise use the first.
+                    let active = chosen.contains(model.locale) ? model.locale : chosen[0]
+                    model.saveLanguages(chosen, active: active)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(chosen.isEmpty)
             }
         }
         .padding(24)
         .frame(width: 380)
         .onAppear {
-            chosen = settings.languages
-            pinned = settings.languages
+            chosen = model.preferredLanguages
+            pinned = model.preferredLanguages
         }
     }
 }
