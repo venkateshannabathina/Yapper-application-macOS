@@ -14,7 +14,7 @@ struct FlowDeskView: View {
     var body:some View {
         Group {
             if model.onboardingOpen { OnboardingView(model:model).preferredColorScheme(.light) }
-            else { mainWindow }
+            else { RootView().environment(Store.shared) }
         }
     }
     private var mainWindow:some View {

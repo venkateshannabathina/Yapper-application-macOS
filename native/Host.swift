@@ -76,19 +76,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onShortcutSuspend={ [weak self] in self?.voice.suspendShortcuts() }
         model.onShortcutApply={ [weak self] config in self?.voice.installShortcuts(config) }
         model.onShortcutRestore={ [weak self] config in self?.voice.installShortcuts(config,allowPartial:true) }
-        window=FlowDeskWindow(contentRect:NSRect(x:0,y:0,width:510,height:700),
+        // Siri-style window: wide, unified toolbar (traffic lights centred in a 52 pt bar), no
+        // portrait aspect lock. SiriMainView draws the toolbar buttons and the dark theme.
+        window=NSWindow(contentRect:NSRect(x:0,y:0,width:914,height:680),
                         styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
-        window.contentMinSize=NSSize(width:360,height:495)
-        window.contentAspectRatio=NSSize(width:8,height:11)
+        window.contentMinSize=NSSize(width:700,height:420)
         window.title="Yapper";window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true
-        window.backgroundColor = .clear; window.isOpaque = false;window.hasShadow = true
+        let toolbar=NSToolbar(identifier:"YapperToolbar");window.toolbar=toolbar;window.toolbarStyle = .unified
         window.isMovableByWindowBackground = true
-        let hosting=NSHostingView(rootView:FlowDeskView(model:model))
-        hosting.wantsLayer=true;hosting.layer?.cornerRadius=20;hosting.layer?.masksToBounds=true
-        window.contentView=hosting
-        for button in [NSWindow.ButtonType.closeButton,.miniaturizeButton,.zoomButton] {window.standardWindowButton(button)?.isHidden=false}
+        window.contentView=NSHostingView(rootView:FlowDeskView(model:model))
         window.delegate=self;window.isReleasedWhenClosed=false;window.center()
-        window.setFrameAutosaveName("Yapper.Portrait")
+        window.setFrameAutosaveName("Yapper.Main")
         menus();ready=true;model.refreshPermissions()
         if model.profileError == nil {
             if !model.onboardingCompleted {
@@ -108,7 +106,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         voice.localeIdentifier=model.locale;voice.showBar=model.showBar;voice.contextWords=model.contextWords
         voice.microphoneUID=model.settings["microphoneUID"] as? String ?? ""
         voice.setBluetoothEarbudsEnabled(ready && !model.onboardingOpen && !model.shortcutEditorOpen && model.bluetoothEarbudsEnabled)
-        if let window { window.appearance = model.theme == "dark" ? NSAppearance(named:.darkAqua) : model.theme == "light" ? NSAppearance(named:.aqua) : nil }
+        // The main window is always the dark Siri look; onboarding keeps its light design.
+        if let window { window.appearance = NSAppearance(named: model.onboardingOpen ? .aqua : .darkAqua) }
         if ready && !model.shortcutEditorOpen {
             if model.onboardingOpen {
                 if !onboardingShortcutsSuspended {voice.suspendShortcuts();onboardingShortcutsSuspended=true}

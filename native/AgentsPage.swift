@@ -1,0 +1,96 @@
+import AVFoundation
+import SwiftUI
+
+struct AgentsPage: View {
+    @Environment(YapperSettingsStore.self) private var settings
+    @State private var speaker = Speaker()
+
+    var body: some View {
+        @Bindable var settings = settings
+        SettingsPage(title: "Agents",
+                     intro: "Talk to your AI apps by voice. Yapper sends what you say and brings back a short summary of what they did.") {
+            SettingsCard(label: "Apps") {
+                ForEach(YapperSettingsStore.Agent.allCases) { agent in
+                    let connected = settings.isConnected(agent)
+                    SettingsRow(title: agent.name,
+                                hint: connected ? "Connected" : "Not connected") {
+                        Button(connected ? "Disconnect" : "Connect") {
+                            settings.toggleConnection(agent)
+                        }
+                        .buttonStyle(SoftButtonStyle())
+                    }
+                }
+            }
+
+            SettingsCard(label: "Replies") {
+                SettingsRow(title: "Summary style",
+                            hint: settings.summaryStyle == .adhd
+                                ? "Result first, short bullet lines, nothing extra."
+                                : "Full explanation of every step.") {
+                    Picker("Summary style", selection: $settings.summaryStyle) {
+                        ForEach(YapperSettingsStore.SummaryStyle.allCases) { Text($0.label).tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
+                SettingsRow(title: "Read summary aloud",
+                            hint: "Hands-free only: speaks when you're away from the screen, stays quiet while you dictate.") {
+                    HStack(spacing: 8) {
+                        Button {
+                            speaker.speak(Speaker.sample(for: settings.summaryStyle))
+                        } label: {
+                            Image(systemName: speaker.isSpeaking ? "stop.fill" : "play.fill")
+                                .frame(width: 14)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Hear a sample")
+                        .accessibilityLabel(speaker.isSpeaking ? "Stop sample" : "Hear a sample")
+                        .disabled(settings.readAloud == .never)
+
+                        Picker("Read summary aloud", selection: $settings.readAloud) {
+                            ForEach(YapperSettingsStore.ReadAloud.allCases) { Text($0.label).tag($0) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Plays the sample summary with the system voice.
+@MainActor @Observable
+final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
+    private let synth = AVSpeechSynthesizer()
+    private(set) var isSpeaking = false
+
+    override init() {
+        super.init()
+        synth.delegate = self
+    }
+
+    func speak(_ text: String) {
+        if synth.isSpeaking { synth.stopSpeaking(at: .immediate); return }
+        synth.speak(AVSpeechUtterance(string: text))
+        isSpeaking = true
+    }
+
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
+        Task { @MainActor in self.isSpeaking = false }
+    }
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) {
+        Task { @MainActor in self.isSpeaking = false }
+    }
+
+    static func sample(for style: YapperSettingsStore.SummaryStyle) -> String {
+        switch style {
+        case .adhd:
+            "Done. Claude fixed the login bug. Two files changed. Tests pass."
+        case .detailed:
+            "Claude looked into the login bug. The session token was expiring early, so it updated the refresh logic in two files and added a test. All tests now pass."
+        }
+    }
+}

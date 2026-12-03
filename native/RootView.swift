@@ -1,0 +1,179 @@
+import AppKit
+import SwiftUI
+
+struct RootView: View {
+    @Environment(Store.self) private var store
+    @State private var settings = YapperSettingsStore()
+
+    var body: some View {
+        ZStack {
+            if store.showingSettings {
+                SettingsWindow(embedded: true)
+                    .environment(settings)
+                    // Back button, same glass style and leading slot as the sidebar toggle.
+                    .overlay(alignment: .topLeading) {
+                        Button {
+                            withAnimation(.smooth(duration: 0.28)) { store.showingSettings = false }
+                        } label: {
+                            GlassGlyph(systemName: "chevron.backward")
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.cancelAction)
+                        .help("Back")
+                        .accessibilityLabel("Back")
+                        .padding(.leading, M.sidebarToggleCenter.x - M.glassButtonDiameter / 2)
+                        .padding(.top, M.sidebarToggleCenter.y - M.glassButtonDiameter / 2)
+                    }
+                    .transition(.opacity)
+            } else {
+                mainView.transition(.opacity)
+            }
+        }
+        .ignoresSafeArea()
+        .frame(minWidth: 700, minHeight: 420)
+    }
+
+    private var mainView: some View {
+        HStack(spacing: 0) {
+            SidebarView()
+                .frame(width: M.sidebarWidth)
+                .frame(width: store.sidebarVisible ? M.sidebarWidth : 0, alignment: .leading)
+                .clipped()
+                .background(Palette.sidebar)
+                // Hairline divider at x = 335.5 (device pixel 671 @2x), inside the sidebar's last half point.
+                .overlay(alignment: .trailing) {
+                    Rectangle()
+                        .fill(Palette.divider)
+                        .frame(width: 1 / (NSScreen.main?.backingScaleFactor ?? 2))
+                }
+            ConversationView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Palette.content)
+        }
+        .overlay(alignment: .top) {
+            TopEdgeBlur().frame(height: M.topBlurHeight)
+        }
+        .overlay(alignment: .topLeading) { ToolbarControls() }
+    }
+}
+
+/// Toolbar controls positioned to the measured centres (see Metrics.swift).
+private struct ToolbarControls: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        @Bindable var store = store
+        GeometryReader { geo in
+            Button {
+                withAnimation(.smooth(duration: 0.3)) { store.sidebarVisible.toggle() }
+            } label: {
+                GlassGlyph(systemName: "sidebar.left")
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("s", modifiers: [.control, .command])
+            .help(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
+            .accessibilityLabel(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
+            .position(M.sidebarToggleCenter)
+
+            Menu {
+                Picker("Display Mode", selection: $store.displayMode) {
+                    ForEach(Store.DisplayMode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                GlassGlyph(systemName: "line.3.horizontal.decrease")
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .help("Display Mode")
+            .accessibilityLabel("Display Mode")
+            .position(M.displayModeCenter)
+            .opacity(store.sidebarVisible ? 1 : 0)
+            .allowsHitTesting(store.sidebarVisible)
+            .accessibilityHidden(!store.sidebarVisible)
+
+            Button(action: store.newConversation) {
+                GlassGlyph(systemName: "square.and.pencil")
+            }
+            .buttonStyle(.plain)
+            .help("New Conversation")
+            .accessibilityLabel("New Conversation")
+            .position(store.sidebarVisible ? M.newConversationCenter : M.newConversationCollapsedCenter)
+
+            // Flips the main window to the settings pages in place (RootView shows the back button).
+            Button {
+                withAnimation(.smooth(duration: 0.28)) { store.showingSettings = true }
+            } label: {
+                GlassGlyph(systemName: "gearshape")
+            }
+                .buttonStyle(.plain)
+                .keyboardShortcut(",", modifiers: .command)
+                .help("Settings")
+                .accessibilityLabel("Settings")
+                .position(x: geo.size.width - M.settingsTrailingCenter, y: M.displayModeCenter.y)
+        }
+        .frame(height: M.toolbarHeight)
+    }
+}
+
+private struct GlassGlyph: View {
+    let systemName: String
+    var body: some View {
+        let glyph = Image(systemName: systemName)
+            .font(Fonts.toolbarGlyph)
+            .foregroundStyle(Palette.toolbarGlyph)
+            .frame(width: M.glassButtonDiameter, height: M.glassButtonDiameter)
+            .contentShape(Circle())
+        if #available(macOS 26.0, *) {
+            glyph.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            glyph.background(.ultraThinMaterial, in: Circle())   // pre-macOS 26 fallback
+        }
+    }
+}
+
+struct VisualEffect: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = material
+        v.blendingMode = .behindWindow
+        v.state = .followsWindowActiveState
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
+}
+
+/// Progressive blur along the whole top edge, matching the original: content passing under the
+/// toolbar is fully blurred at the window edge and clears just below the 52 pt band.
+/// Implemented as a within-window visual-effect view faded by a gradient mask.
+struct TopEdgeBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = PassthroughEffectView()
+        v.material = .headerView
+        v.blendingMode = .withinWindow
+        v.state = .active
+        v.maskImage = Self.mask
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+
+    /// Opaque for the top `solid` fraction, then fading to clear (resizable vertically).
+    static let mask: NSImage = {
+        let h: CGFloat = M.topBlurHeight
+        let img = NSImage(size: NSSize(width: 1, height: h), flipped: true) { r in
+            let g = NSGradient(colorsAndLocations:
+                (.black, 0), (.black, M.topBlurSolid / h), (.black.withAlphaComponent(0.55), 0.82), (.clear, 1))!
+            g.draw(in: r, angle: 90)
+            return true
+        }
+        img.capInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        img.resizingMode = .stretch
+        return img
+    }()
+}
+
+private final class PassthroughEffectView: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
