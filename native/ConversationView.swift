@@ -30,7 +30,7 @@ struct ConversationView: View {
                     .toolbarTopEdge()
                 }
             } else {
-                DictationThread(transcripts: model.history.reversed())
+                DictationThread(transcripts: model.history)
             }
 
             if let notice = store.unavailableNotice {
@@ -64,8 +64,8 @@ private struct UserBubble: View {
     }
 }
 
-/// Yapper's dictated transcripts, oldest first, shown as Siri user bubbles. New dictations
-/// appear at the bottom and the thread scrolls to them.
+/// Yapper's dictated transcripts, newest first, shown as Siri user bubbles. A new dictation
+/// appears at the top and the thread scrolls up to it.
 private struct DictationThread: View {
     let transcripts: [TranscriptEntry]
 
@@ -90,9 +90,9 @@ private struct DictationThread: View {
                 }
                 .scrollIndicators(.automatic)
                 .toolbarTopEdge()
-                .onAppear { proxy.scrollTo(transcripts.last?.id, anchor: .bottom) }
-                .onChange(of: transcripts.last?.id) { _, last in
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(last, anchor: .bottom) }
+                .onAppear { DispatchQueue.main.async { proxy.scrollTo(transcripts.first?.id, anchor: .top) } }
+                .onChange(of: transcripts.first?.id) { _, newest in
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
                 }
             }
         }
