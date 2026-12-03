@@ -38,6 +38,15 @@ struct ConversationView: View {
                     .font(Fonts.footer)
                     .foregroundStyle(Palette.footerText)
                     .padding(.bottom, M.footerBaselineFromBottom)
+                    .frame(maxWidth: .infinity)
+                    // Bubbles scrolling under the notice fade out instead of colliding with it.
+                    .background(alignment: .bottom) {
+                        LinearGradient(stops: [.init(color: Palette.content.opacity(0), location: 0),
+                                               .init(color: Palette.content, location: 0.55)],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: 70)
+                            .allowsHitTesting(false)
+                    }
             }
         }
     }
