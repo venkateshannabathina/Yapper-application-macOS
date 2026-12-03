@@ -29,6 +29,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }, onFinal: { [weak self] raw, id in
         guard let self, let model=self.model else { return }
         let duration = self.recordingStart.map { Int((self.recordingEnd ?? Date()).timeIntervalSince($0) * 1000) } ?? 0
+        // "ChatGPT, …" / "Claude, …" goes to that app; history keeps the message without the name.
+        if let route = AgentRoute.parse(raw) {
+            let result=model.recordTranscript(route.message,duration:duration)
+            self.voice.rememberTranscript(result.text)
+            self.voice.send(result.text,to:route.agent,id:id){sent in if !sent {model.notify("Could not send to \(route.agent.name). Text is available for copying.")}}
+            return
+        }
         let result=model.recordTranscript(raw,duration:duration)
         self.voice.rememberTranscript(result.text)
         // Native views and the speech engine share one model. No JS bridge.

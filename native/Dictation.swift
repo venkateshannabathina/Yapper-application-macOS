@@ -222,7 +222,7 @@ final class Dictation: NSObject {
         let stream = SFSpeechAudioBufferRecognitionRequest()
         stream.shouldReportPartialResults = true
         stream.requiresOnDeviceRecognition = service.supportsOnDeviceRecognition
-        stream.contextualStrings = Array(contextWords.filter { !$0.isEmpty }.prefix(100))
+        stream.contextualStrings = Array((Agent.allCases.map(\.name) + contextWords.filter { !$0.isEmpty }).prefix(100))
         stream.taskHint = .dictation
         if #available(macOS 13.0, *) { stream.addsPunctuation = true }
         request = stream
@@ -400,6 +400,54 @@ final class Dictation: NSObject {
             let accepted = outcome != .unavailable
             if !accepted { self.showRecovery(text) }
             completion(accepted)
+        }
+    }
+
+    /// "ChatGPT, …": bring the assistant's app forward (launching it if needed), then paste into
+    /// its focused message box and press Return, through the same checked paste path as above.
+    func send(_ text: String, to agent: Agent, id: UUID, completion: @escaping (Bool) -> Void) {
+        guard phase == .delivering, deliveryID == id else { return }
+        target = nil
+        guard let url = agent.appURL else {
+            deliveryWarning = "\(agent.name) isn't installed. Your text is ready to copy."
+            finishInHub(id); showRecovery(text); completion(false); return
+        }
+        if let app = agent.running(at: url) {
+            app.unhide()
+            app.activate()
+        } else {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in }
+        }
+        // A freshly launched app needs a few seconds before its message box exists.
+        waitForAgent(agent, url: url, text: text, id: id, deadline: Date().addingTimeInterval(8), completion: completion)
+    }
+
+    private func waitForAgent(_ agent: Agent, url: URL, text: String, id: UUID, deadline: Date, completion: @escaping (Bool) -> Void) {
+        guard phase == .delivering, deliveryID == id else { return }
+        if NSWorkspace.shared.frontmostApplication?.bundleURL?.standardizedFileURL == url.standardizedFileURL,
+           TextDelivery.capture() != nil {
+            // Let the window settle so focus is back in its message box before pasting.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, self.phase == .delivering, self.deliveryID == id else { return }
+                TextDelivery.insert(text, into: TextDelivery.capture(), submit: true) { [weak self] outcome in
+                    guard let self, self.deliveryID == id else { return }
+                    if outcome == .submissionSkipped { self.deliveryWarning = "Text pasted in \(agent.name). Press Return to send." }
+                    self.finishInHub(id)
+                    if outcome == .unavailable { self.showRecovery(text) }
+                    completion(outcome != .unavailable)
+                }
+            }
+            return
+        }
+        guard Date() < deadline else {
+            log.info("\(agent.name, privacy: .public) did not come forward in time")
+            deliveryWarning = "Couldn't reach \(agent.name). Your text is ready to copy."
+            finishInHub(id); showRecovery(text); completion(false); return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.waitForAgent(agent, url: url, text: text, id: id, deadline: deadline, completion: completion)
         }
     }
 
