@@ -187,7 +187,7 @@ final class Dictation: NSObject {
             self.stop()
         }
         localMicrophone = microphone
-        log.info("Dictation recording from \(device.name, privacy: .public)")
+        log.notice("Dictation recording from \(device.name, privacy: .public)")
         guard microphone.start() else {
             fail("The microphone could not start. Check the input device and try again.")
             return
@@ -309,7 +309,7 @@ final class Dictation: NSObject {
         }
         resetSession()
         submitOnDelivery = trigger == .bluetoothEarbuds || (trigger == .headset && missing == 0)
-        log.info("Transcript completed; unavailable chunks: \(missing), auto-submit: \(self.submitOnDelivery)")
+        log.notice("Transcript completed; unavailable chunks: \(missing), auto-submit: \(self.submitOnDelivery)")
         if missing > 0 {
             deliveryWarning = "Some audio could not be recognized. The available transcript was saved."
         }

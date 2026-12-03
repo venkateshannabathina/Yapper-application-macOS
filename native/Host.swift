@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ApplicationServices
+import os
 
 final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
@@ -33,6 +34,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let duration = self.recordingStart.map { Int((self.recordingEnd ?? Date()).timeIntervalSince($0) * 1000) } ?? 0
         // "ChatGPT, …" / "Claude, …" goes to that app; history keeps the message without the name.
         if let route = AgentRoute.parse(raw) {
+            Logger(subsystem:"studio.yapper.local",category:"Routing").notice("Dictation for \(route.agent.name, privacy: .public), hands-free: \(handsFree)")
             // At the desk with ChatGPT open: the message goes into the chat on screen. That chat
             // can't report back over MCP, so no summary is expected (no request id, no tag).
             // Hands-free always gets a summary, so it runs through Codex below instead.

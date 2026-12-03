@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import os
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
@@ -15,7 +16,10 @@ enum ReplyWatcher {
 
     /// Watches `pid`'s focused window for the answer to `sent`; `done` runs on the main queue
     /// with a reply, or a failed reply when no answer could be read.
+    private static let log = Logger(subsystem: "studio.yapper.local", category: "ReplyWatcher")
+
     static func watch(pid: pid_t, sent: String, done: @escaping ([String: Any]) -> Void) {
+        log.notice("Watching for the answer in pid \(pid)")
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 1)
         // Electron apps (Claude) expose their chat to Accessibility only when asked to.
@@ -37,6 +41,7 @@ enum ReplyWatcher {
             queue.asyncAfter(deadline: .now() + pollEvery, execute: poll)
         }
         func finish(_ text: String?) {
+            log.notice("Answer read: \(text?.count ?? -1) characters, last page \(last.count) lines")
             guard let text, !text.isEmpty else {
                 DispatchQueue.main.async { done(failure("Couldn't read the answer from the app.")) }
                 return

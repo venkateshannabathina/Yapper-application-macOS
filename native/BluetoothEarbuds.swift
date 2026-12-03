@@ -147,7 +147,7 @@ final class BluetoothEarbuds {
         // Some devices report both a system event and an AVRCP command.
         guard time-lastToggle>=0.35 else{return}
         lastToggle=time
-        log.info("Bluetooth earbud Play/Pause received")
+        log.notice("Bluetooth earbud Play/Pause received")
         // A CGEvent callback must return promptly; audio setup and AX target
         // capture can block briefly and belong on the main run loop.
         DispatchQueue.main.async { [weak self] in self?.onToggle() }
