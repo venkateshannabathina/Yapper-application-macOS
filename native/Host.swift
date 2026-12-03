@@ -15,6 +15,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var ready = false
     private var onboardingShortcutsSuspended = false
     private var replies: ReplyInbox?
+    private var dataFolder = URL(fileURLWithPath: NSTemporaryDirectory())
 
     lazy var voice: Dictation = Dictation(onState: { [weak self] state, message in
         guard let self, let model=self.model else { return }
@@ -36,6 +37,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let requestID=String(UUID().uuidString.prefix(4))
             let result=model.recordTranscript(route.message,duration:duration,extra:["agent":route.agent.name,"requestID":requestID])
             self.voice.rememberTranscript(result.text)
+            // ChatGPT's chat can't report back over MCP, so its requests run through ChatGPT's own
+            // Codex in the background and the answer comes back as the summary.
+            if route.agent == .chatGPT, CodexRunner.executable != nil {
+                self.voice.finishInHub(id)
+                let folder=self.dataFolder.appendingPathComponent("agent-runs")
+                CodexRunner.run(result.text,workFolder:folder){ [weak self] reply in
+                    if self?.model.attachReply(reply,to:requestID) != true { self?.model.notify("ChatGPT: \(reply["summary"] as? String ?? "")") }
+                }
+                return
+            }
             self.voice.send(result.text+" (Yapper #\(requestID))",to:route.agent,id:id){sent in if !sent {model.notify("Could not send to \(route.agent.name). Text is available for copying.")}}
             return
         }
@@ -62,6 +73,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if check && env["FLOWDESK_DATA_DIR"]==nil {FileHandle.standardError.write(Data("Set FLOWDESK_DATA_DIR to an isolated test directory.\n".utf8));exit(2)}
         let disk=DiskState(folder:env["FLOWDESK_DATA_DIR"].map{URL(fileURLWithPath:$0)} ?? support)
         model=FlowModel(store:ProfileStore(disk:disk))
+        dataFolder=disk.folder
         if let latest=model.history.first {voice.rememberTranscript(latest.text)}
         if check {
             guard model.profileError==nil else{print("FAIL native profile");exit(1)}

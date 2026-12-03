@@ -8,7 +8,7 @@ enum FlowPage: String, CaseIterable { case dictate, scratchpad, settings }
 enum OnboardingStep: String { case welcome, permissions }
 struct TranscriptEntry: Identifiable {
     /// What an agent (Claude, Codex) reported back through yapper-mcp.
-    struct Reply { let summary: String; let bullets: [String] }
+    struct Reply { let summary: String; let bullets: [String]; var failed = false }
     let id: String; let text: String; let date: Date
     /// Set when the dictation was sent to an assistant ("Hey Claude, …").
     let agent: String?; let requestID: String?; let reply: Reply?
@@ -16,7 +16,7 @@ struct TranscriptEntry: Identifiable {
         guard let id=raw["id"] as? String,let text=raw["text"] as? String else{return nil}
         self.id=id;self.text=text;date=ProfileStore.date(raw["createdAt"] as? String ?? "")
         agent=raw["agent"] as? String;requestID=raw["requestID"] as? String
-        reply=(raw["reply"] as? [String:Any]).flatMap{r in (r["summary"] as? String).map{Reply(summary:$0,bullets:r["bullets"] as? [String] ?? [])}}
+        reply=(raw["reply"] as? [String:Any]).flatMap{r in (r["summary"] as? String).map{Reply(summary:$0,bullets:r["bullets"] as? [String] ?? [],failed:r["failed"] as? Bool ?? false)}}
     }
 }
 struct NoteEntry: Identifiable {
