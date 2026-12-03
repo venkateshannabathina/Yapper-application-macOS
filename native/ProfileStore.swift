@@ -57,15 +57,27 @@ struct ProfileStore {
 
     /// Formats and (if history is on) saves a transcript. `profile` is the profile as now stored,
     /// so callers can refresh without reading the file again.
-    func transcript(_ raw: String, duration: Int) throws -> (text:String,saved:Bool,profile:[String:Any]) {
+    /// `extra` adds fields to the saved entry (e.g. the agent a request was sent to).
+    func transcript(_ raw: String, duration: Int, extra: [String:Any] = [:]) throws -> (text:String,saved:Bool,profile:[String:Any]) {
         var p = try load(); let revision = p["revision"] as? Int ?? 0
         let text = TranscriptProcessor.format(raw,profile:p)
         guard !text.isEmpty, (p["settings"] as? [String:Any])?["saveHistory"] as? Bool == true else { return (text,false,p) }
         var h=p["history"] as? [[String:Any]] ?? []
-        h.insert(["id":UUID().uuidString,"text":text,"createdAt":Self.stamp(),"durationMs":max(0,duration)],at:0)
+        h.insert(extra.merging(["id":UUID().uuidString,"text":text,"createdAt":Self.stamp(),"durationMs":max(0,duration)]) { $1 },at:0)
         p["history"]=h; p["revision"]=revision + 1
         try disk.write(try JSONSerialization.data(withJSONObject:p),replacing:revision)
         return (text,true,p)
+    }
+
+    /// Attaches an agent's reply to the history entry it answers. False if no entry has that id.
+    @discardableResult func attachReply(_ reply: [String:Any], to requestID: String) throws -> Bool {
+        guard try load()["history"].flatMap({ $0 as? [[String:Any]] })?.contains(where: { $0["requestID"] as? String == requestID }) == true else { return false }
+        try change { p in
+            var h = p["history"] as? [[String:Any]] ?? []
+            if let i = h.firstIndex(where: { $0["requestID"] as? String == requestID }) { h[i]["reply"] = reply }
+            p["history"] = h
+        }
+        return true
     }
 
     func saveNote(id:String,title:String,body:String,createdAt:String,kind:String="typed") throws {

@@ -1,0 +1,86 @@
+import Foundation
+
+// yapper-mcp: a minimal MCP server (JSON-RPC 2.0 over stdio, one message per line).
+// Agents (Claude, Codex) call its `report` tool when they finish a request Yapper sent them.
+// Each report is written as a small JSON file to Yapper's replies folder; the running app
+// picks it up and shows it under the matching dictation bubble.
+
+let dataDir: URL = {
+    let env = ProcessInfo.processInfo.environment
+    if let dir = env["YAPPER_DATA_DIR"] ?? env["FLOWDESK_DATA_DIR"] { return URL(fileURLWithPath: dir) }
+    return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Yapper")
+}()
+let repliesDir = dataDir.appendingPathComponent("replies")
+
+let instructions = """
+Yapper is the user's voice dictation app. Messages it sends you end with a tag like "(Yapper #7F3A)". \
+When you finish a request that carries such a tag, call the `report` tool once with that id, a one-sentence \
+summary, and 2–4 very short bullets (what you did, and anything that needs the user, such as a permission \
+or a decision). The user may be away from the screen, so keep it brief and plain.
+"""
+
+let reportTool: [String: Any] = [
+    "name": "report",
+    "description": "Send the user a short summary of what you did for a Yapper request. Call once, when the request tagged (Yapper #id) is finished or blocked.",
+    "inputSchema": [
+        "type": "object",
+        "properties": [
+            "request_id": ["type": "string", "description": "The id from the message's (Yapper #id) tag, e.g. 7F3A."],
+            "summary": ["type": "string", "description": "One short sentence: the outcome."],
+            "bullets": ["type": "array", "items": ["type": "string"],
+                        "description": "2–4 very short points: what was done, and anything that needs the user (permissions, decisions)."],
+        ],
+        "required": ["request_id", "summary"],
+    ] as [String: Any],
+]
+
+func send(_ object: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+    FileHandle.standardOutput.write(data + Data("\n".utf8))
+}
+func result(_ id: Any, _ value: [String: Any]) { send(["jsonrpc": "2.0", "id": id, "result": value]) }
+func failure(_ id: Any, _ code: Int, _ message: String) {
+    send(["jsonrpc": "2.0", "id": id, "error": ["code": code, "message": message]])
+}
+func toolText(_ id: Any, _ text: String, isError: Bool = false) {
+    result(id, ["content": [["type": "text", "text": text]], "isError": isError])
+}
+
+func report(_ args: [String: Any]) throws -> String {
+    let raw = (args["request_id"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "# ").union(.whitespaces))
+    // Ids are short hex strings Yapper generated; anything else can't name a file safely.
+    guard !raw.isEmpty, raw.count <= 16, raw.allSatisfy({ $0.isHexDigit }) else {
+        throw NSError(domain: "yapper", code: 1, userInfo: [NSLocalizedDescriptionKey: "request_id must be the hex id from the (Yapper #id) tag"])
+    }
+    let summary = (args["summary"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !summary.isEmpty else { throw NSError(domain: "yapper", code: 2, userInfo: [NSLocalizedDescriptionKey: "summary is required"]) }
+    let bullets = (args["bullets"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    let reply: [String: Any] = ["requestID": raw.uppercased(), "summary": summary, "bullets": Array(bullets.prefix(6)),
+                                "at": ISO8601DateFormatter().string(from: Date())]
+    try FileManager.default.createDirectory(at: repliesDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let file = repliesDir.appendingPathComponent("\(raw.uppercased())-\(UUID().uuidString.prefix(8)).json")
+    try JSONSerialization.data(withJSONObject: reply).write(to: file, options: .atomic)
+    return "Shown to the user in Yapper."
+}
+
+while let line = readLine(strippingNewline: true) {
+    guard !line.isEmpty, let message = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+    let method = message["method"] as? String ?? ""
+    guard let id = message["id"] else { continue }   // notifications need no answer
+    let params = message["params"] as? [String: Any] ?? [:]
+    switch method {
+    case "initialize":
+        result(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
+                    "capabilities": ["tools": [:]],
+                    "serverInfo": ["name": "yapper", "version": "0.1.0"],
+                    "instructions": instructions])
+    case "ping": result(id, [:])
+    case "tools/list": result(id, ["tools": [reportTool]])
+    case "tools/call":
+        guard params["name"] as? String == "report" else { failure(id, -32602, "Unknown tool"); break }
+        do { toolText(id, try report(params["arguments"] as? [String: Any] ?? [:])) }
+        catch { toolText(id, error.localizedDescription, isError: true) }
+    default: failure(id, -32601, "Method not found")
+    }
+}

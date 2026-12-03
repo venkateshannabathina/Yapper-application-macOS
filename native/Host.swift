@@ -14,6 +14,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var check = CommandLine.arguments.contains("--check")
     var ready = false
     private var onboardingShortcutsSuspended = false
+    private var replies: ReplyInbox?
 
     lazy var voice: Dictation = Dictation(onState: { [weak self] state, message in
         guard let self, let model=self.model else { return }
@@ -31,9 +32,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let duration = self.recordingStart.map { Int((self.recordingEnd ?? Date()).timeIntervalSince($0) * 1000) } ?? 0
         // "ChatGPT, …" / "Claude, …" goes to that app; history keeps the message without the name.
         if let route = AgentRoute.parse(raw) {
-            let result=model.recordTranscript(route.message,duration:duration)
+            // The tag lets the agent's report (via yapper-mcp) find this dictation again.
+            let requestID=String(UUID().uuidString.prefix(4))
+            let result=model.recordTranscript(route.message,duration:duration,extra:["agent":route.agent.name,"requestID":requestID])
             self.voice.rememberTranscript(result.text)
-            self.voice.send(result.text,to:route.agent,id:id){sent in if !sent {model.notify("Could not send to \(route.agent.name). Text is available for copying.")}}
+            self.voice.send(result.text+" (Yapper #\(requestID))",to:route.agent,id:id){sent in if !sent {model.notify("Could not send to \(route.agent.name). Text is available for copying.")}}
             return
         }
         let result=model.recordTranscript(raw,duration:duration)
@@ -83,6 +86,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onShortcutSuspend={ [weak self] in self?.voice.suspendShortcuts() }
         model.onShortcutApply={ [weak self] config in self?.voice.installShortcuts(config) }
         model.onShortcutRestore={ [weak self] config in self?.voice.installShortcuts(config,allowPartial:true) }
+        replies=ReplyInbox(folder:disk.folder.appendingPathComponent("replies")){ [weak self] reply,requestID in
+            self?.model.attachReply(reply,to:requestID) ?? false
+        }
         // Test-only: with an isolated test profile, YAPPER_TEST_SEND="ChatGPT, …" runs that text through
         // the same path as a finished dictation, so routing can be checked without speaking.
         if env["FLOWDESK_DATA_DIR"] != nil, let typed=env["YAPPER_TEST_SEND"], !typed.isEmpty {

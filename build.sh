@@ -29,6 +29,8 @@ app="$staging/Yapper.app"
 bundle="$app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" native/*.swift -o "$bundle/MacOS/Yapper"
+# MCP server agents launch to report back (summaries shown under the dictation bubble).
+swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" mcp/yapper-mcp.swift -o "$bundle/MacOS/yapper-mcp"
 cp native/Info.plist "$bundle/Info.plist"
 cp native/Assets/OnboardingArt.png native/Assets/OnboardingWordmark.svg "$bundle/Resources/"
 cp native/Assets/Figtree.ttf native/Assets/Figtree-OFL.txt "$bundle/Resources/"

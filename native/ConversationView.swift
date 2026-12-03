@@ -85,10 +85,19 @@ private struct DictationThread: View {
                 ScrollView(.vertical) {
                     VStack(alignment: .trailing, spacing: 14) {
                         ForEach(transcripts) { entry in
-                            UserBubble(text: entry.text)
-                                .frame(maxWidth: column * 0.8, alignment: .trailing)
-                                .help(entry.date.formatted(date: .abbreviated, time: .shortened))
-                                .id(entry.id)
+                            VStack(alignment: .trailing, spacing: 0) {
+                                UserBubble(text: entry.text)
+                                    .frame(maxWidth: column * 0.8, alignment: .trailing)
+                                    .help(entry.date.formatted(date: .abbreviated, time: .shortened))
+                                // Sent to an assistant: its summary sits under the bubble, like Siri's answer.
+                                if let agent = entry.agent {
+                                    AgentReplyView(agent: agent, reply: entry.reply)
+                                        .padding(.top, M.answerTop - M.bubbleTop - M.bubbleHeight)
+                                        .padding(.bottom, 18)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .id(entry.id)
                         }
                     }
                     .padding(.top, M.bubbleTop - M.toolbarHeight)
@@ -103,6 +112,53 @@ private struct DictationThread: View {
                 .onChange(of: transcripts.first?.id) { _, newest in
                     withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
                 }
+            }
+        }
+    }
+}
+
+/// An assistant's report in Siri's answer layout: one sentence, short bullets, then a chip
+/// naming who answered. Until the report arrives it says the request is with the assistant.
+private struct AgentReplyView: View {
+    let agent: String
+    let reply: TranscriptEntry.Reply?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let reply {
+                Text(reply.summary)
+                    .font(Fonts.answer)
+                    .foregroundStyle(Palette.answerText)
+                    .lineSpacing(0.5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                if !reply.bullets.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(reply.bullets.indices, id: \.self) { i in
+                            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                                Circle()
+                                    .fill(Palette.bullet)
+                                    .frame(width: M.bulletDiameter, height: M.bulletDiameter)
+                                    .frame(width: M.listTextIndent, alignment: .leading)
+                                    .offset(x: 1, y: -4)
+                                Text(reply.bullets[i])
+                                    .font(Fonts.answer)
+                                    .foregroundStyle(Palette.answerText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                    .padding(.top, M.answerToListGap)
+                }
+                Chip(text: agent)
+                    .padding(.top, M.listToSourcesGap)
+                    .offset(x: -2)
+            } else {
+                Text("Sent to \(agent) · waiting for its summary…")
+                    .font(Fonts.chip)
+                    .foregroundStyle(Palette.chipText)
             }
         }
     }
