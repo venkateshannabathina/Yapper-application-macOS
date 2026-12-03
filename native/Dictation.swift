@@ -400,7 +400,7 @@ final class Dictation: NSObject {
         target = TextDelivery.capture()
         phase = .delivering; deliveryID = id
         showHUD("Processing")
-        insert(text, id: id) { _ in }
+        insert(text, id: id) { _, _ in }
     }
 
     /// Test hook: treat typed text as a just-finished dictation (see YAPPER_TEST_SEND in Host).
@@ -414,17 +414,19 @@ final class Dictation: NSObject {
     }
 
     /// The delivery ID protects against a callback from an earlier recording.
-    func insert(_ text: String, id: UUID, completion: @escaping (Bool) -> Void) {
+    /// `completion(accepted, submitted)`: whether the text landed, and whether Return was pressed.
+    func insert(_ text: String, id: UUID, completion: @escaping (Bool, Bool) -> Void) {
         guard phase == .delivering, deliveryID == id else { return }
         let destination = target
         target = nil
-        TextDelivery.insert(text, into: destination, submit: submitOnDelivery) { [weak self] outcome in
+        let submit = submitOnDelivery
+        TextDelivery.insert(text, into: destination, submit: submit) { [weak self] outcome in
             guard let self, self.deliveryID == id else { return }
             if outcome == .submissionSkipped {self.deliveryWarning = "Text pasted. Press Enter to submit."}
             self.finishInHub(id)
             let accepted = outcome != .unavailable
             if !accepted { self.showRecovery(text) }
-            completion(accepted)
+            completion(accepted, accepted && submit && outcome != .submissionSkipped)
         }
     }
 
@@ -542,7 +544,7 @@ final class Dictation: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self, self.deliveryID == id else { return }
             self.target = TextDelivery.capture()
-            self.insert(text, id: id) { _ in }
+            self.insert(text, id: id) { _, _ in }
         }
     }
 

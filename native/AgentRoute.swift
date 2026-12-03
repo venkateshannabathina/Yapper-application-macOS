@@ -19,6 +19,11 @@ enum Agent: CaseIterable {
         return all.first { $0.deletingPathExtension().lastPathComponent == name } ?? all.first
     }
 
+    /// The assistant whose app this is, if any.
+    static func owning(_ app: NSRunningApplication) -> Agent? {
+        allCases.first { $0.bundleIDs.contains(app.bundleIdentifier ?? "") }
+    }
+
     func running(at url: URL) -> NSRunningApplication? {
         NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }
     }

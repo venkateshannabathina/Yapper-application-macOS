@@ -61,8 +61,25 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.voice.send(result.text+" (Yapper #\(requestID))",to:route.agent,id:id){sent in if !sent {model.notify("Could not send to \(route.agent.name). Text is available for copying.")}}
             return
         }
-        let result=model.recordTranscript(raw,duration:duration)
+        // Hands-free into ChatGPT's or Claude's window: once the message is sent, read the answer
+        // back from that window and show it summarized under the bubble.
+        let front=NSWorkspace.shared.frontmostApplication
+        let watched=handsFree ? front.flatMap(Agent.owning) : nil
+        let requestID=String(UUID().uuidString.prefix(4))
+        let result=model.recordTranscript(raw,duration:duration,extra:watched.map{["agent":$0.name,"requestID":requestID]} ?? [:])
         self.voice.rememberTranscript(result.text)
+        if let agent=watched, let pid=front?.processIdentifier {
+            self.voice.insert(result.text,id:id){ [weak self] inserted,submitted in
+                guard let self else { return }
+                if !inserted { model.notify("Could not insert. Text is available for copying.") }
+                guard submitted else {
+                    _ = self.model.attachReply(["summary":"Not sent to \(agent.name), so there's no answer to summarize.","bullets":[],"at":ProfileStore.stamp(),"failed":true],to:requestID)
+                    return
+                }
+                ReplyWatcher.watch(pid:pid,sent:result.text){ [weak self] reply in _ = self?.model.attachReply(reply,to:requestID) }
+            }
+            return
+        }
         // Native views and the speech engine share one model. No JS bridge.
         if self.wasActiveAtRelease && NSApp.isActive {
             if self.pageAtRelease == .scratchpad && model.insertIntoNote(result.text,target:self.noteAtRelease) {
@@ -72,7 +89,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.voice.finishInHub(id);return
             }
         }
-        self.voice.insert(result.text,id:id){inserted in if !inserted {model.notify("Could not insert. Text is available for copying.")}}
+        self.voice.insert(result.text,id:id){inserted,_ in if !inserted {model.notify("Could not insert. Text is available for copying.")}}
     })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
