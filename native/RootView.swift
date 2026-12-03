@@ -3,7 +3,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(Store.self) private var store
-    @State private var settings = YapperSettingsStore()
+    @State private var settings = YapperSettingsStore.shared
 
     var body: some View {
         ZStack {

@@ -40,7 +40,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 && route.agent.appURL.flatMap { route.agent.running(at: $0) } != nil
             // The tag lets the agent's report (via yapper-mcp) find this dictation again.
             let requestID=String(UUID().uuidString.prefix(4))
-            var extra=["agent":route.agent.name]
+            var extra:[String:Any]=["agent":route.agent.name,"handsFree":handsFree]
             if !live { extra["requestID"]=requestID }
             let result=model.recordTranscript(route.message,duration:duration,extra:extra)
             self.voice.rememberTranscript(result.text)
@@ -66,7 +66,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let front=NSWorkspace.shared.frontmostApplication
         let watched=handsFree ? front.flatMap(Agent.owning) : nil
         let requestID=String(UUID().uuidString.prefix(4))
-        let result=model.recordTranscript(raw,duration:duration,extra:watched.map{["agent":$0.name,"requestID":requestID]} ?? [:])
+        let result=model.recordTranscript(raw,duration:duration,extra:watched.map{["agent":$0.name,"requestID":requestID,"handsFree":true]} ?? [:])
         self.voice.rememberTranscript(result.text)
         if let agent=watched, let pid=front?.processIdentifier {
             self.voice.insert(result.text,id:id){ [weak self] inserted,submitted in
@@ -126,6 +126,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onShortcutSuspend={ [weak self] in self?.voice.suspendShortcuts() }
         model.onShortcutApply={ [weak self] config in self?.voice.installShortcuts(config) }
         model.onShortcutRestore={ [weak self] config in self?.voice.installShortcuts(config,allowPartial:true) }
+        // "Read summary aloud": Hands-free only (default), Always, or Never; the chat's speaker
+        // button switches it on and off.
+        model.onReplyAttached={ entry in
+            guard let reply=entry.reply, !reply.failed else { return }
+            MainActor.assumeIsolated {
+                let mode=YapperSettingsStore.shared.readAloud
+                if mode == .always || (mode == .handsFreeOnly && entry.handsFree) { Speaker.shared.say(Speaker.passage(reply)) }
+            }
+        }
         replies=ReplyInbox(folder:disk.folder.appendingPathComponent("replies")){ [weak self] reply,requestID in
             self?.model.attachReply(reply,to:requestID) ?? false
         }

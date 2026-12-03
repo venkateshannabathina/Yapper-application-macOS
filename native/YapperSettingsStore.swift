@@ -6,6 +6,9 @@ import Observation
 /// microphone, languages, history) is read and written through FlowModel instead.
 @MainActor @Observable
 final class YapperSettingsStore {
+    /// One store for the whole app, so the chat's speaker button and Settings stay in step.
+    static let shared = YapperSettingsStore()
+
     // MARK: Modes — Hands-free (not yet wired to dictation)
     enum SendKey: String, CaseIterable, Identifiable {
         case returnKey, commandReturn

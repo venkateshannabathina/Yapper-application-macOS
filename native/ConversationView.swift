@@ -77,6 +77,7 @@ private struct UserBubble: View {
 /// dictation appears at the bottom and the thread scrolls down to it.
 private struct DictationThread: View {
     let transcripts: [TranscriptEntry]
+    private static let end = "thread-end"
 
     var body: some View {
         GeometryReader { geo in
@@ -99,22 +100,24 @@ private struct DictationThread: View {
                             }
                             .id(entry.id)
                         }
+                        // Scroll target below the newest entry, so its chip and speaker button
+                        // stop above the footer notice rather than under it.
+                        Color.clear.frame(height: 90).id(Self.end)
                     }
                     .padding(.top, M.bubbleTop - M.toolbarHeight)
                     .padding(.trailing, M.bubbleColumnInset)
                     .frame(width: column, alignment: .trailing)
                     .frame(maxWidth: .infinity)
-                    .padding(.bottom, 90)   // clear of the footer notice
                 }
                 .scrollIndicators(.automatic)
                 .toolbarTopEdge()
-                .onAppear { DispatchQueue.main.async { proxy.scrollTo(transcripts.last?.id, anchor: .bottom) } }
-                .onChange(of: transcripts.last?.id) { _, newest in
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(newest, anchor: .bottom) }
+                .onAppear { DispatchQueue.main.async { proxy.scrollTo(Self.end, anchor: .bottom) } }
+                .onChange(of: transcripts.last?.id) { _, _ in
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(Self.end, anchor: .bottom) }
                 }
                 // An agent's summary arriving under the latest bubble makes it taller; keep it in view.
                 .onChange(of: transcripts.last?.reply?.summary) { _, _ in
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(transcripts.last?.id, anchor: .bottom) }
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(Self.end, anchor: .bottom) }
                 }
             }
         }
@@ -163,9 +166,12 @@ private struct AgentReplyView: View {
                     }
                     .padding(.top, M.answerToListGap)
                 }
-                Chip(text: agent)
-                    .padding(.top, M.listToSourcesGap)
-                    .offset(x: -2)
+                HStack(spacing: 6) {
+                    Chip(text: agent)
+                    ReadAloudButton(reply: reply)
+                }
+                .padding(.top, M.listToSourcesGap)
+                .offset(x: -2)
             } else if !expectsReply {
                 Text("Sent to your open \(agent) chat").font(Fonts.chip).foregroundStyle(Palette.chipText)
             } else {
@@ -258,6 +264,30 @@ private struct AnswerView: View {
                 .offset(x: -2)
             }
         }
+    }
+}
+
+/// Beside the source chip: switches "Read summary aloud" on or off. Turning it on reads this
+/// summary straight away; turning it off stops any reading.
+private struct ReadAloudButton: View {
+    let reply: TranscriptEntry.Reply
+    private var settings: YapperSettingsStore { .shared }
+    private var on: Bool { settings.readAloud != .never }
+
+    var body: some View {
+        Button {
+            if on { settings.readAloud = .never; Speaker.shared.stop() }
+            else { settings.readAloud = .handsFreeOnly; Speaker.shared.say(Speaker.passage(reply)) }
+        } label: {
+            Image(systemName: on ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Palette.chipText)
+                .frame(width: M.chipHeight, height: M.chipHeight)
+                .background(Circle().fill(Palette.chip))
+        }
+        .buttonStyle(.plain)
+        .help(on ? "Read aloud is on. Click to turn it off." : "Read aloud is off. Click to turn it on and hear this.")
+        .accessibilityLabel(on ? "Turn off read aloud" : "Turn on read aloud")
     }
 }
 

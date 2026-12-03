@@ -12,10 +12,12 @@ struct TranscriptEntry: Identifiable {
     let id: String; let text: String; let date: Date
     /// Set when the dictation was sent to an assistant ("Hey Claude, …").
     let agent: String?; let requestID: String?; let reply: Reply?
+    /// Dictated hands-free (earbud double-tap or the hands-free shortcut).
+    let handsFree: Bool
     init?(_ raw:[String:Any]) {
         guard let id=raw["id"] as? String,let text=raw["text"] as? String else{return nil}
         self.id=id;self.text=text;date=ProfileStore.date(raw["createdAt"] as? String ?? "")
-        agent=raw["agent"] as? String;requestID=raw["requestID"] as? String
+        agent=raw["agent"] as? String;requestID=raw["requestID"] as? String;handsFree=raw["handsFree"] as? Bool ?? false
         reply=(raw["reply"] as? [String:Any]).flatMap{r in (r["summary"] as? String).map{Reply(summary:$0,bullets:r["bullets"] as? [String] ?? [],failed:r["failed"] as? Bool ?? false)}}
     }
 }
@@ -190,7 +192,13 @@ final class FlowModel: ObservableObject {
     }
     func endShortcutEditing(){stopCapture();if !shortcutsApplied{shortcutStatus=onShortcutRestore(shortcutConfig) ?? ""};shortcutsApplied=false;shortcutError=""}
     func setHistory(_ enabled:Bool,clear:Bool=false){if change({p in var s=p["settings"] as? [String:Any] ?? [:];s["saveHistory"]=enabled;p["settings"]=s;if clear{p["history"]=[]}}){onConfig()}}
-    func attachReply(_ reply:[String:Any],to requestID:String)->Bool{do{guard try store.attachReply(reply,to:requestID) else{return false};reload();return true}catch{return false}}
+    /// Called with the entry each time an agent's reply is attached (Host reads it aloud).
+    var onReplyAttached:((TranscriptEntry)->Void)?
+    func attachReply(_ reply:[String:Any],to requestID:String)->Bool{
+        do{guard try store.attachReply(reply,to:requestID) else{return false};reload()}catch{return false}
+        if let entry=history.first(where:{$0.requestID==requestID}){onReplyAttached?(entry)}
+        return true
+    }
     func recordTranscript(_ raw:String,duration:Int,extra:[String:Any]=[:])->(text:String,saved:Bool){do{let result=try store.transcript(raw,duration:duration,extra:extra);if result.saved{profile=result.profile};return(result.text,result.saved)}catch{notify("Transcript could not be saved");return(raw,false)}}
     func copy(_ text:String){NSPasteboard.general.clearContents();NSPasteboard.general.setString(text,forType:.string);notify("Copied")}
     func go(_ next:FlowPage){

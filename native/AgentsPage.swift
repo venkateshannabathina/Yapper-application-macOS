@@ -64,6 +64,8 @@ struct AgentsPage: View {
 /// Plays the sample summary with the system voice.
 @MainActor @Observable
 final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
+    /// Reads agent summaries aloud (see Host); one voice at a time across the app.
+    static let shared = Speaker()
     private let synth = AVSpeechSynthesizer()
     private(set) var isSpeaking = false
 
@@ -76,6 +78,20 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate); return }
         synth.speak(AVSpeechUtterance(string: text))
         isSpeaking = true
+    }
+
+    /// Speaks `text`, replacing anything already being read.
+    func say(_ text: String) {
+        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        synth.speak(AVSpeechUtterance(string: text))
+        isSpeaking = true
+    }
+
+    func stop() { if synth.isSpeaking { synth.stopSpeaking(at: .immediate) } }
+
+    /// A reply as one passage: the summary, then each bullet.
+    static func passage(_ reply: TranscriptEntry.Reply) -> String {
+        ([reply.summary] + reply.bullets).map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
     }
 
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
