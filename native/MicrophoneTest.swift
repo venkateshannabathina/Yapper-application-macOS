@@ -9,27 +9,22 @@ final class MicrophoneTest: ObservableObject {
     @Published private(set) var level = 0.0
     @Published private(set) var device: MicrophoneDevice?
     @Published private(set) var problem = ""
-    private var engine: AVAudioEngine?
+    private var microphone: LocalMicrophoneCapture?
     private var autoStop: DispatchWorkItem?
 
     func start(uid: String) {
         stop(); problem = ""
-        let audio = AVAudioEngine(), input = audio.inputNode
-        // Same choice dictation makes, so the test shows what dictation will really hear.
-        guard Microphones.select(Microphones.resolve(uid)?.uid ?? uid, on: input) else { problem = "The selected microphone isn't connected."; return }
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { problem = "No microphone input is available."; return }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        // Same choice and same way of opening it as dictation, so the test shows what dictation hears.
+        guard let chosen = Microphones.resolve(uid) else { problem = "The selected microphone isn't connected."; return }
+        guard let capture = LocalMicrophoneCapture(uid: chosen.uid, receive: { [weak self] buffer in
             guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
             var meanSquare: Float = 0
             vDSP_measqv(samples, 1, &meanSquare, vDSP_Length(buffer.frameLength))
             let now = AudioLevelMeter.normalizedRMS(Double(sqrt(meanSquare)))
             DispatchQueue.main.async { guard let self, self.running else { return }; self.level = max(now, self.level * 0.85) }
-        }
-        do { audio.prepare(); try audio.start() }
-        catch { input.removeTap(onBus: 0); problem = "The microphone couldn't start."; return }
-        engine = audio
-        device = Microphones.current(on: input)
+        }), capture.start() else { problem = "The microphone couldn't start."; return }
+        microphone = capture
+        device = chosen
         running = true
         let job = DispatchWorkItem { [weak self] in self?.stop() }
         autoStop = job
@@ -38,8 +33,8 @@ final class MicrophoneTest: ObservableObject {
 
     func stop() {
         autoStop?.cancel(); autoStop = nil
-        if let engine { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
-        engine = nil; running = false; level = 0
+        microphone?.stop(); microphone = nil
+        running = false; level = 0
     }
 
     deinit { stop() }

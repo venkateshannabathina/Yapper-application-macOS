@@ -23,7 +23,6 @@ final class Dictation: NSObject {
     private var trigger = Trigger.button
     private var phase = Phase.idle
     private var generation = UUID()
-    private var engine: AVAudioEngine?
     private var localMicrophone: LocalMicrophoneCapture?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -164,46 +163,27 @@ final class Dictation: NSObject {
                 }
             }
         }
-        // Every trigger records from `chosen` (Auto prefers connected earphones). Opening the
-        // earbuds' own mic puts them in call mode, where a second double-tap goes to Siri instead
-        // of Yapper, so an earbud-tap recording on the earbud mic ends itself when the user stops
-        // talking. Only when a non-Bluetooth mic is chosen does a tap start and stop it as before.
+        // Every trigger records from `chosen` (Auto prefers connected earphones), opened directly:
+        // AVAudioEngine reports a Bluetooth mic as selected but delivers no audio from it.
+        // The earbud mic puts the earbuds in call mode, where a second double-tap goes to Siri,
+        // so an earbud-tap recording on the earbud mic ends itself when the user stops talking.
         let chosen = Microphones.resolve(microphoneUID)
         let tapOnLocalMic = trigger == .bluetoothEarbuds && chosen?.isBluetooth != true
-        if tapOnLocalMic {
-            guard let local=Microphones.bluetoothGestureInput(preferredUID:microphoneUID),
-                  let microphone=LocalMicrophoneCapture(uid:local.uid,receive:receive) else {
-                fail("Bluetooth gestures require a local microphone. Connect a microphone and try again.")
-                return
-            }
-            localMicrophone=microphone
-            log.info("Bluetooth dictation using direct local microphone: \(local.name,privacy:.public)")
-            guard microphone.start() else {
-                fail("The local microphone could not start.")
-                return
-            }
-        } else {
-            let audio=AVAudioEngine(),input=audio.inputNode
-            guard Microphones.select(chosen?.uid ?? microphoneUID,on:input) else {
-                fail("The selected microphone is unavailable. Choose another microphone in Settings.")
-                return
-            }
-            let format=input.outputFormat(forBus:0)
-            guard format.sampleRate>0,format.channelCount>0 else {
-                fail("No microphone input is available. Select an input in System Settings.")
-                return
-            }
-            engine=audio
-            input.installTap(onBus:0,bufferSize:1024,format:format){buffer,_ in receive(buffer)}
-            do {audio.prepare();try audio.start()}
-            catch {fail("The microphone could not start. Check the input device and try again.");return}
+        guard let device = tapOnLocalMic ? Microphones.bluetoothGestureInput(preferredUID: microphoneUID) : chosen,
+              let microphone = LocalMicrophoneCapture(uid: device.uid, receive: receive) else {
+            fail("The selected microphone is unavailable. Choose another microphone in Settings.")
+            return
+        }
+        localMicrophone = microphone
+        log.info("Dictation recording from \(device.name, privacy: .public)")
+        guard microphone.start() else {
+            fail("The microphone could not start. Check the input device and try again.")
+            return
         }
         phase = .recording
         showHUD("Listening")
         onState("recording", "Listening…")
-        if trigger == .bluetoothEarbuds && !tapOnLocalMic {
-            log.info("Earbud dictation on the earbud mic: \(chosen?.name ?? "-",privacy:.public); stops on silence")
-            watchForSilence(id)
+        if trigger == .bluetoothEarbuds && !tapOnLocalMic { watchForSilence(id)
         }
     }
 
@@ -350,11 +330,6 @@ final class Dictation: NSObject {
 
     private func stopAudio() {
         if let localMicrophone {localMicrophone.stop();self.localMicrophone=nil}
-        if let engine {
-            engine.stop()
-            engine.inputNode.removeTap(onBus: 0)
-            self.engine = nil
-        }
     }
 
     private func resetSession() {

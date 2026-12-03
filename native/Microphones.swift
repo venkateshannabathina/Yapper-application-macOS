@@ -48,15 +48,6 @@ enum Microphones {
         return id
     }
     static var defaultName: String? {defaultID.flatMap{string($0,kAudioObjectPropertyName)}}
-    /// The device an engine's input is actually reading from right now.
-    static func current(on input: AVAudioInputNode) -> MicrophoneDevice? {
-        guard let unit = input.audioUnit else { return nil }
-        var id = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, &size) == noErr else { return nil }
-        let all = devices()
-        // With Auto the engine reads through a hidden aggregate of the default input; report that input.
-        return all.first { $0.id == id } ?? defaultID.flatMap { d in all.first { $0.id == d } }
-    }
     /// Auto: connected earphones first (Bluetooth, then any other headset/USB mic the Mac made its
     /// default), otherwise the Mac's default input. A mic the user picked by name always wins.
     static func resolve(_ uid: String) -> MicrophoneDevice? {
@@ -82,12 +73,5 @@ enum Microphones {
         if !preferredUID.isEmpty,let preferred=local.first(where:{$0.uid==preferredUID}){return preferred}
         if preferredUID.isEmpty,let defaultID,let standard=local.first(where:{$0.id==defaultID}){return standard}
         return local.first(where:{$0.transport==kAudioDeviceTransportTypeBuiltIn}) ?? local.first
-    }
-    /// Select an input on this engine only; never change the Mac's default input.
-    static func select(_ uid: String, on input: AVAudioInputNode) -> Bool {
-        if uid.isEmpty { return true }
-        guard let device = devices().first(where: { $0.uid == uid }), let unit = input.audioUnit else { return false }
-        var id = device.id
-        return AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr
     }
 }
