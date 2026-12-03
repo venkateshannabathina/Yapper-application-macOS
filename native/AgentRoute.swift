@@ -22,6 +22,60 @@ enum Agent: CaseIterable {
     func running(at url: URL) -> NSRunningApplication? {
         NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }
     }
+
+    /// Menu items that open an empty chat, pressed in order through the app's own menus.
+    /// Claude's app also hosts Code, whose File menu offers "New Session"; switching to its
+    /// Claude (chat) view first keeps messages out of coding sessions.
+    private var newChatMenus: [[String]] {
+        self == .chatGPT ? [["File", "New Chat"]] : [["Go", "Claude"], ["File", "New Chat"]]
+    }
+
+    /// Opens a new chat, then calls back with whether every step was found. A missing step stops
+    /// the sequence, so nothing else is pressed (and the message then goes to the open chat).
+    func openNewChat(pid: pid_t, completion: @escaping (Bool) -> Void) {
+        func step(_ remaining: ArraySlice<[String]>) {
+            guard let path = remaining.first else { completion(true); return }
+            guard MenuPress.press(pid: pid, path: path) else { completion(false); return }
+            // Give the app time to switch views or open the chat before the next step / paste.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { step(remaining.dropFirst()) }
+        }
+        step(newChatMenus[...])
+    }
+}
+
+/// Presses a menu item by its titles ("File" → "New Chat") through Accessibility.
+enum MenuPress {
+    private static func children(_ element: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success else { return [] }
+        return value as? [AXUIElement] ?? []
+    }
+    private static func title(_ element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &value) == .success ? value as? String : nil
+    }
+    private static func enabled(_ element: AXUIElement) -> Bool {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &value) != .success || (value as? Bool ?? true)
+    }
+
+    static func press(pid: pid_t, path: [String]) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        var bar: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &bar) == .success,
+              let bar, CFGetTypeID(bar) == AXUIElementGetTypeID() else { return false }
+        // Menu bar → bar item → its menu → menu item, and so on for deeper paths.
+        var items = children(bar as! AXUIElement)
+        var found: AXUIElement?
+        for (depth, name) in path.enumerated() {
+            guard let match = items.first(where: { title($0) == name }) else { return false }
+            found = match
+            if depth < path.count - 1 { items = children(match).flatMap(children) }
+        }
+        guard let found, enabled(found) else { return false }
+        return AXUIElementPerformAction(found, kAXPressAction as CFString) == .success
+    }
 }
 
 enum AgentRoute {
