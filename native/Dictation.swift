@@ -162,7 +162,9 @@ final class Dictation: NSObject {
                 }
             }
         }
-        if trigger == .bluetoothEarbuds {
+        // Earbud taps normally record from a local mic (opening an earbud mic switches it to call
+        // mode, where taps may not arrive). A Bluetooth mic the user picked by name is honoured.
+        if trigger == .bluetoothEarbuds && !Microphones.isBluetooth(microphoneUID) {
             guard let local=Microphones.bluetoothGestureInput(preferredUID:microphoneUID),
                   let microphone=LocalMicrophoneCapture(uid:local.uid,receive:receive) else {
                 fail("Bluetooth gestures require a local microphone. Connect a microphone and try again.")

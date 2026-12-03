@@ -7,9 +7,17 @@ struct VoicePage: View {
     @EnvironmentObject private var model: FlowModel
     @State private var microphones: [MicrophoneDevice] = []
     @State private var languagesOpen = false
+    @StateObject private var micTest = MicrophoneTest()
 
     private var busy: Bool { model.recording || model.waiting }
     private var micUID: String { model.settings["microphoneUID"] as? String ?? "" }
+    /// Which input an earbud double-tap would use with the current choice.
+    private var earbudTapHint: String {
+        guard model.bluetoothEarbudsEnabled, let mic = Microphones.earbudTapInput(preferredUID: micUID) else {
+            return "Check which microphone Yapper actually hears."
+        }
+        return "Check which microphone Yapper actually hears. Earbud double-taps record from \(mic.name)."
+    }
     private var selectedMicIsBluetooth: Bool {
         guard !micUID.isEmpty else { return false }
         return microphones.first { $0.uid == micUID }?.isBluetooth ?? false
@@ -21,8 +29,8 @@ struct VoicePage: View {
             SettingsCard {
                 SettingsRow(title: "Microphone",
                             hint: selectedMicIsBluetooth
-                                ? "Earbud mics lower your audio quality while recording. Your Mac's mic sounds better; earbud taps still work."
-                                : "Auto uses your Mac's microphone and keeps earbuds for listening and taps.") {
+                                ? "Yapper records from your earbuds, even for double-taps. Earbud mics switch to call mode: quality drops and a double-tap may not stop recording — use Fn or the bar's stop button."
+                                : "Auto uses your Mac's default input. Earbud double-taps record from your Mac's mic so taps keep working; pick your earbuds here to record from them instead.") {
                     Picker("Microphone", selection: Binding(get: { micUID },
                                                             set: { model.setSetting("microphoneUID", $0) })) {
                         Text(Microphones.defaultName.map { "Auto (\($0))" } ?? "Auto").tag("")
@@ -37,6 +45,9 @@ struct VoicePage: View {
                     .frame(maxWidth: 220)
                     .fixedSize()
                     .disabled(busy)
+                }
+                SettingsRow(title: "Test microphone", hint: micTest.status ?? earbudTapHint) {
+                    MicrophoneTestRow(test: micTest, uid: micUID, disabled: busy)
                 }
                 SettingsRow(title: "Languages",
                             hint: model.preferredLanguages.map(Languages.name).joined(separator: " · ")) {
@@ -53,6 +64,9 @@ struct VoicePage: View {
             }
         }
         .onAppear { microphones = Microphones.devices() }
+        .onDisappear { micTest.stop() }
+        .onChange(of: micUID) { _, _ in micTest.stop() }
+        .onChange(of: busy) { _, nowBusy in if nowBusy { micTest.stop() } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             microphones = Microphones.devices()
         }

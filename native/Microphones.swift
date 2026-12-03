@@ -36,6 +36,8 @@ enum Microphones {
             var input = address(kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput), bytes: UInt32 = 0
             guard AudioObjectGetPropertyDataSize(id, &input, 0, nil, &bytes) == noErr, bytes > 0,
                   let uid = string(id, kAudioDevicePropertyDeviceUID), let name = string(id, kAudioObjectPropertyName) else { return nil }
+            // macOS's private wrapper around the default input (made by AVAudioEngine) isn't a real mic.
+            guard !uid.hasPrefix("CADefaultDeviceAggregate"), !name.hasPrefix("CADefaultDeviceAggregate") else { return nil }
             return MicrophoneDevice(id: id, uid: uid, name: name, transport:transport(id))
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -46,6 +48,23 @@ enum Microphones {
         return id
     }
     static var defaultName: String? {defaultID.flatMap{string($0,kAudioObjectPropertyName)}}
+    /// True when `uid` names a connected Bluetooth microphone (false for Auto / "").
+    static func isBluetooth(_ uid: String) -> Bool {
+        !uid.isEmpty && devices().first { $0.uid == uid }?.isBluetooth == true
+    }
+    /// The device an engine's input is actually reading from right now.
+    static func current(on input: AVAudioInputNode) -> MicrophoneDevice? {
+        guard let unit = input.audioUnit else { return nil }
+        var id = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, &size) == noErr else { return nil }
+        let all = devices()
+        // With Auto the engine reads through a hidden aggregate of the default input; report that input.
+        return all.first { $0.id == id } ?? defaultID.flatMap { d in all.first { $0.id == d } }
+    }
+    /// What an earbud double-tap records from with this setting (see Dictation.beginRecording).
+    static func earbudTapInput(preferredUID: String) -> MicrophoneDevice? {
+        isBluetooth(preferredUID) ? devices().first { $0.uid == preferredUID } : bluetoothGestureInput(preferredUID: preferredUID)
+    }
 
     /// Opening a Bluetooth microphone switches classic headsets into HFP,
     /// where the next gesture may invoke Siri instead of sending Play/Pause.
