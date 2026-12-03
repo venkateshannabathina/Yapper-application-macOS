@@ -159,9 +159,9 @@ struct OnboardingView:View {
             Text("macOS requires your approval for typing and global shortcuts. Add Yapper once in each permission list.").font(.system(size:12)).foregroundStyle(.secondary)
             VStack(alignment:.leading,spacing:10) {
                 helpStep("1","Open System Settings → Privacy & Security. Choose Accessibility (Device Control and Data Access) or Input Monitoring.")
-                helpStep("2","Click + if Yapper is not listed. Choose Yapper.app, then turn its switch on. FlowDesk was the old name.")
+                helpStep("2","Click + if Yapper is not listed. Choose Yapper.app, then turn its switch on.")
                 helpStep("3","Return to Yapper. If macOS requests a restart, quit and reopen the same app.")
-            }.padding(12).background(selection,in:RoundedRectangle(cornerRadius:12))
+            }.padding(12).background(Color(nsColor:NSColor(white:0.95,alpha:1)),in:RoundedRectangle(cornerRadius:12))
             HStack(spacing:8) {
                 Button {NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])} label:{Label("Show in Finder",systemImage:"folder")}.buttonStyle(.borderedProminent)
                 Button {NSPasteboard.general.clearContents();NSPasteboard.general.setString(Bundle.main.bundleURL.path,forType:.string);permissions.copiedPath=true} label:{Text(permissions.copiedPath ? "Copied!":"Copy app path")}.buttonStyle(.bordered)

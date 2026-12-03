@@ -57,8 +57,8 @@ The actual speech recognizer is Apple Speech, with on-device recognition preferr
 
 ## Acceptance tests on the Mac
 
-1. Open FlowDesk. Grant Accessibility in System Settings. Grant microphone and speech permission when starting dictation.
-2. Open FlowDesk Settings. Click Test insertion, and within five seconds focus an empty draft field in TextEdit or ChatGPT. Confirm the sample appears without a message being sent and the app remains focused.
+1. Open Yapper. Grant Accessibility in System Settings. Grant microphone and speech permission when starting dictation.
+2. Open Yapper Settings. Click Test insertion, and within five seconds focus an empty draft field in TextEdit or ChatGPT. Confirm the sample appears without a message being sent and the app remains focused.
 3. Select some sample text and run the test again. Confirm it replaces the selection and does not overwrite the whole document.
 4. Copy a sample string before testing with a browser text area; confirm the original clipboard is restored after delivery.
 5. Hold Control + Option + D, speak and release. Confirm the final formatted words appear at the cursor. Repeat with the dashboard window closed.

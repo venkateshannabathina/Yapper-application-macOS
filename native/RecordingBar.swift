@@ -18,7 +18,9 @@ final class RecordingBar {
     private var mode: Mode = .resting
     private var enabled = false
     private var suppressed = false
-    private var edge = Edge(rawValue: UserDefaults.standard.string(forKey: "FlowDesk.RecordingBarEdge") ?? "bottom") ?? .bottom
+    /// Where the bar is docked. Read once from its old FlowDesk-era key if the new one isn't set yet.
+    static let edgeKey = "Yapper.RecordingBarEdge"
+    private var edge = Edge(rawValue: (UserDefaults.standard.string(forKey: RecordingBar.edgeKey) ?? UserDefaults.standard.string(forKey: "FlowDesk.RecordingBarEdge")) ?? "bottom") ?? .bottom
     private var hoverBegan: TimeInterval?
     private var recordingBegan: TimeInterval = 0
     private var transition = BarTransition()
@@ -297,7 +299,7 @@ final class RecordingBar {
         case .dragging: dragView.veil=BarMotion.easeIn(elapsed/BarMotion.veilIn)
         case .returning:
             if elapsed >= BarMotion.snap || reduceMotion {
-                edge=selectedEdge;UserDefaults.standard.set(edge.rawValue,forKey:"FlowDesk.RecordingBarEdge")
+                edge=selectedEdge;UserDefaults.standard.set(edge.rawValue,forKey:Self.edgeKey);UserDefaults.standard.removeObject(forKey:"FlowDesk.RecordingBarEdge")
                 hoverBegan=nil;transition.reset(to:.idle,at:time);view.visualStyle = .idle
                 place(on:screen);endDrag();window.ignoresMouseEvents=true;return
             }

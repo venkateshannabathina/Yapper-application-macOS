@@ -22,7 +22,7 @@ struct DiskState {
             guard let data = try JSONSerialization.jsonObject(with: Data(old.utf8)) as? [String:Any], let r = data["revision"] as? Int else { throw CocoaError(.fileReadCorruptFile) }
             current = r
         } else { current = 0 }
-        guard current == revision else { throw NSError(domain:"FlowDesk", code:1, userInfo:[NSLocalizedDescriptionKey:"The profile changed in another window. Try again."]) }
+        guard current == revision else { throw NSError(domain:"Yapper", code:1, userInfo:[NSLocalizedDescriptionKey:"The profile changed in another window. Try again."]) }
         try data.write(to: file, options: .atomic)
     }
 }

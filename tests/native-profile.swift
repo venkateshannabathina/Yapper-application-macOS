@@ -2,18 +2,18 @@ import Foundation
 
 @main struct ProfileCheck {
     static func main() throws {
-        let folder=FileManager.default.temporaryDirectory.appendingPathComponent("flowdesk-profile-test-"+UUID().uuidString)
+        let folder=FileManager.default.temporaryDirectory.appendingPathComponent("yapper-profile-test-"+UUID().uuidString)
         let store=ProfileStore(disk:DiskState(folder:folder))
         defer {try? FileManager.default.removeItem(at:folder)}
         try store.initialize()
         try store.change{p in
             p["legacyField"]="keep me"
-            p["dictionary"]=[["from":"flow desk","word":"FlowDesk"]]
+            p["dictionary"]=[["from":"yap per","word":"Yapper"]]
             p["history"]=[["id":"old-history","text":"Existing transcript","createdAt":"2026-11-23T10:00:00.123Z","durationMs":900]]
             p["notes"]=[["id":"old-note","title":"Existing note","body":"Old body","createdAt":"2026-11-23T10:00:00.123Z","updatedAt":"2026-11-23T10:00:00.123Z","pinned":true,"versions":[],"legacyNote":"keep me"]]
         }
         let initial=try store.load();assert((initial["history"] as? [[String:Any]])?.count==1)
-        let result=try store.transcript("hello flow desk.",duration:1000);assert(result.text=="hello FlowDesk." && result.saved)
+        let result=try store.transcript("hello yap per.",duration:1000);assert(result.text=="hello Yapper." && result.saved)
         try store.saveNote(id:"old-note",title:"Existing note",body:"Updated body",createdAt:"2026-11-23T10:00:00.123Z")
         let loaded=try store.load();let note=(loaded["notes"] as! [[String:Any]])[0]
         assert(note["pinned"] as? Bool==true && note["legacyNote"] as? String=="keep me")

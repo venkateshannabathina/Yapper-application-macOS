@@ -54,7 +54,7 @@ The panel cannot become main or key, so clicking it does not intentionally switc
 
 ## Test
 
-- Run `swiftc native/AudioLevelMeter.swift tests/audio-level.swift -o /tmp/flowdesk-audio-level-check && /tmp/flowdesk-audio-level-check` for scaling, envelope, silence and reset checks.
+- Run `swiftc native/AudioLevelMeter.swift tests/audio-level.swift -o /tmp/yapper-audio-level-check && /tmp/yapper-audio-level-check` for scaling, envelope, silence and reset checks.
 - Run `swiftc native/AudioLevelMeter.swift native/BarMotion.swift native/BarSurface.swift native/RecordingBar.swift tests/recording-bar.swift -o /tmp/yapper-bar-check && /tmp/yapper-bar-check` for geometry, motion and interaction assertions. Give the check a directory argument to render Retina samples and add `--window-smoke` to exercise the actual nonactivating windows.
 - In the app, use Settings → Floating bar → Preview to see the bar without requesting microphone access.
 - Grant the required macOS permissions before testing live dictation in another app. Quit competing dictation tools if their bars or global shortcuts conflict.

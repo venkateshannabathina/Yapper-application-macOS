@@ -7,7 +7,7 @@ import Foundation
 
 let dataDir: URL = {
     let env = ProcessInfo.processInfo.environment
-    if let dir = env["YAPPER_DATA_DIR"] ?? env["FLOWDESK_DATA_DIR"] { return URL(fileURLWithPath: dir) }
+    if let dir = env["YAPPER_DATA_DIR"] { return URL(fileURLWithPath: dir) }
     return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Yapper")
 }()

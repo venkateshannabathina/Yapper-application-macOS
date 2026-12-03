@@ -1,6 +1,15 @@
 import AppKit
 import SwiftUI
 
+/// The window's content: onboarding until it's finished, then the main window.
+struct AppRootView: View {
+    @ObservedObject var model: FlowModel
+    var body: some View {
+        if model.onboardingOpen { OnboardingView(model: model).preferredColorScheme(.light) }
+        else { RootView().environment(Store.shared).environmentObject(model) }
+    }
+}
+
 struct RootView: View {
     @Environment(Store.self) private var store
     @State private var settings = YapperSettingsStore.shared
@@ -62,7 +71,6 @@ private struct ToolbarControls: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        @Bindable var store = store
         GeometryReader { geo in
             Button {
                 withAnimation(.smooth(duration: 0.3)) { store.sidebarVisible.toggle() }
@@ -75,32 +83,6 @@ private struct ToolbarControls: View {
             .accessibilityLabel(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
             .position(M.sidebarToggleCenter)
 
-            Menu {
-                Picker("Display Mode", selection: $store.displayMode) {
-                    ForEach(Store.DisplayMode.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.inline)
-            } label: {
-                GlassGlyph(systemName: "line.3.horizontal.decrease")
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .help("Display Mode")
-            .accessibilityLabel("Display Mode")
-            .position(M.displayModeCenter)
-            .opacity(store.sidebarVisible ? 1 : 0)
-            .allowsHitTesting(store.sidebarVisible)
-            .accessibilityHidden(!store.sidebarVisible)
-
-            Button(action: store.newConversation) {
-                GlassGlyph(systemName: "square.and.pencil")
-            }
-            .buttonStyle(.plain)
-            .help("New Conversation")
-            .accessibilityLabel("New Conversation")
-            .position(store.sidebarVisible ? M.newConversationCenter : M.newConversationCollapsedCenter)
-
             // Flips the main window to the settings pages in place (RootView shows the back button).
             Button {
                 withAnimation(.smooth(duration: 0.28)) { store.showingSettings = true }
@@ -111,7 +93,7 @@ private struct ToolbarControls: View {
                 .keyboardShortcut(",", modifiers: .command)
                 .help("Settings")
                 .accessibilityLabel("Settings")
-                .position(x: geo.size.width - M.settingsTrailingCenter, y: M.displayModeCenter.y)
+                .position(x: geo.size.width - M.settingsTrailingCenter, y: M.sidebarToggleCenter.y)
         }
         .frame(height: M.toolbarHeight)
     }

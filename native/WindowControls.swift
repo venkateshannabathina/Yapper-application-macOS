@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Handle corner drags before AppKit's background-window drag recognizer.
-final class FlowDeskWindow: NSWindow {
+final class YapperWindow: NSWindow {
     private var resizeStart: (frame:NSRect, mouse:NSPoint)?
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown {

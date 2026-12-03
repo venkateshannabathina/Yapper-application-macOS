@@ -110,19 +110,19 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // FlowDesk prototype's data remains untouched in its original folder.
         let support=supportRoot.appendingPathComponent("Yapper")
         let env=ProcessInfo.processInfo.environment
-        if check && env["FLOWDESK_DATA_DIR"]==nil {FileHandle.standardError.write(Data("Set FLOWDESK_DATA_DIR to an isolated test directory.\n".utf8));exit(2)}
-        let disk=DiskState(folder:env["FLOWDESK_DATA_DIR"].map{URL(fileURLWithPath:$0)} ?? support)
+        if check && env["YAPPER_DATA_DIR"]==nil {FileHandle.standardError.write(Data("Set YAPPER_DATA_DIR to an isolated test directory.\n".utf8));exit(2)}
+        let disk=DiskState(folder:env["YAPPER_DATA_DIR"].map{URL(fileURLWithPath:$0)} ?? support)
         model=FlowModel(store:ProfileStore(disk:disk))
         dataFolder=disk.folder
         if let latest=model.history.first {voice.rememberTranscript(latest.text)}
         if check {
             guard model.profileError==nil else{print("FAIL native profile");exit(1)}
-            if model.history.contains(where:{$0.text=="Hello from FlowDesk."}){
+            if model.history.contains(where:{$0.text=="Hello from Yapper."}){
                 print(model.notes.contains(where:{$0.title=="Test note"}) ? "PASS native restart: history and note preserved":"FAIL note persistence")
                 exit(model.notes.contains(where:{$0.title=="Test note"}) ? 0:1)
             }
             model.go(.scratchpad);model.setTitle("Test note");model.setBody("A native note.")
-            let result=model.recordTranscript("Hello from FlowDesk.",duration:1000)
+            let result=model.recordTranscript("Hello from Yapper.",duration:1000)
             print(result.saved && model.notes.contains(where:{$0.title=="Test note"}) ? "PASS native store and note model":"FAIL native storage")
             exit(result.saved && model.notes.contains(where:{$0.title=="Test note"}) ? 0:1)
         }
@@ -152,7 +152,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         // Test-only: with an isolated test profile, YAPPER_TEST_SEND="ChatGPT, …" runs that text through
         // the same path as a finished dictation, so routing can be checked without speaking.
-        if env["FLOWDESK_DATA_DIR"] != nil, let typed=env["YAPPER_TEST_SEND"], !typed.isEmpty {
+        if env["YAPPER_DATA_DIR"] != nil, let typed=env["YAPPER_TEST_SEND"], !typed.isEmpty {
             DispatchQueue.main.asyncAfter(deadline:.now()+2){ [weak self] in self?.voice.deliverTyped(typed,handsFree:env["YAPPER_TEST_HANDSFREE"] != nil) }
         }
         // Siri-style window: wide, unified toolbar (traffic lights centred in a 52 pt bar), no
@@ -163,7 +163,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title="Yapper";window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true
         let toolbar=NSToolbar(identifier:"YapperToolbar");window.toolbar=toolbar;window.toolbarStyle = .unified
         window.isMovableByWindowBackground = true
-        window.contentView=NSHostingView(rootView:FlowDeskView(model:model))
+        window.contentView=NSHostingView(rootView:AppRootView(model:model))
         window.delegate=self;window.isReleasedWhenClosed=false;window.center()
         window.setFrameAutosaveName("Yapper.Main")
         menus();ready=true;model.refreshPermissions()

@@ -95,7 +95,7 @@ import CoreText
 
     static func checkWindow() {
         guard let screen=NSScreen.main else { fatalError("The native window check requires a display") }
-        let defaults=UserDefaults.standard,key="FlowDesk.RecordingBarEdge"
+        let defaults=UserDefaults.standard,key="Yapper.RecordingBarEdge"
         let original=defaults.object(forKey:key)
         defaults.set("bottom",forKey:key)
         defer {

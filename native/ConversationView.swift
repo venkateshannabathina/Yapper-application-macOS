@@ -1,54 +1,11 @@
 import SwiftUI
 
+/// The main pane: every dictation as a bubble, with an assistant's summary under the ones sent to it.
 struct ConversationView: View {
-    @Environment(Store.self) private var store
     @EnvironmentObject private var model: FlowModel
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            if let convo = store.selected {
-                GeometryReader { geo in
-                    let column = M.columnWidth(forPane: geo.size.width)
-                    ScrollView(.vertical) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            HStack {
-                                Spacer(minLength: 0)
-                                UserBubble(text: convo.prompt)
-                            }
-                            .padding(.top, M.bubbleTop - M.toolbarHeight)
-                            .padding(.trailing, M.bubbleColumnInset)
-
-                            AnswerView(answer: convo.answer ?? Answer(text: convo.preview.isEmpty ? "Okay." : convo.preview))
-                                .padding(.top, M.answerTop - M.bubbleTop - M.bubbleHeight)
-                        }
-                        // Reading column: at most 600 pt, centred, never closer than 30 pt to either side.
-                        .frame(width: column, alignment: .leading)
-                        .frame(maxWidth: .infinity)
-                        .padding(.bottom, 60)
-                    }
-                    .scrollIndicators(.automatic)
-                    .toolbarTopEdge()
-                }
-            } else {
-                DictationThread(transcripts: model.history.reversed())
-            }
-
-            if let notice = store.unavailableNotice {
-                Text(notice)
-                    .font(Fonts.footer)
-                    .foregroundStyle(Palette.footerText)
-                    .padding(.bottom, M.footerBaselineFromBottom)
-                    .frame(maxWidth: .infinity)
-                    // Bubbles scrolling under the notice fade out instead of colliding with it.
-                    .background(alignment: .bottom) {
-                        LinearGradient(stops: [.init(color: Palette.content.opacity(0), location: 0),
-                                               .init(color: Palette.content, location: 0.55)],
-                                       startPoint: .top, endPoint: .bottom)
-                            .frame(height: 70)
-                            .allowsHitTesting(false)
-                    }
-            }
-        }
+        DictationThread(transcripts: model.history.reversed())
     }
 }
 
@@ -76,6 +33,7 @@ private struct UserBubble: View {
 /// Yapper's dictated transcripts, oldest first like a chat, shown as Siri user bubbles. A new
 /// dictation appears at the bottom and the thread scrolls down to it.
 private struct DictationThread: View {
+    @Environment(Store.self) private var store
     let transcripts: [TranscriptEntry]
     private static let end = "thread-end"
 
@@ -101,8 +59,8 @@ private struct DictationThread: View {
                             .id(entry.id)
                         }
                         // Scroll target below the newest entry, so its chip and speaker button
-                        // stop above the footer notice rather than under it.
-                        Color.clear.frame(height: 90).id(Self.end)
+                        // stop clear of the window's bottom edge.
+                        Color.clear.frame(height: 40).id(Self.end)
                     }
                     .padding(.top, M.bubbleTop - M.toolbarHeight)
                     .padding(.trailing, M.bubbleColumnInset)
@@ -118,6 +76,11 @@ private struct DictationThread: View {
                 // An agent's summary arriving under the latest bubble makes it taller; keep it in view.
                 .onChange(of: transcripts.last?.reply?.summary) { _, _ in
                     withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(Self.end, anchor: .bottom) }
+                }
+                // Picked in the sidebar.
+                .onChange(of: store.focusedEntry) { _, picked in
+                    guard let picked else { return }
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(picked, anchor: .center) }
                 }
             }
         }
@@ -179,7 +142,7 @@ private struct AgentReplyView: View {
                     } else {
                         HStack(spacing: 6) {
                             Text("No summary came back.").font(Fonts.chip).foregroundStyle(Palette.chipText)
-                            Button("Open \(agent)") { Agent.allCases.first { $0.name == agent }?.appURL.map { NSWorkspace.shared.open($0) } }
+                            Button("Open \(agent)") { if let url = Agent.allCases.first(where: { $0.name == agent })?.appURL { NSWorkspace.shared.open(url) } }
                                 .buttonStyle(.plain).font(Fonts.chip).foregroundStyle(Palette.answerText)
                         }
                     }
@@ -204,61 +167,6 @@ private struct BubbleTail: Shape {
                            control: CGPoint(x: r.maxX - 4.5, y: r.maxY - 3))
             t.addLine(to: CGPoint(x: r.maxX - 14, y: r.maxY - 10))
             t.closeSubpath()
-        }
-    }
-}
-
-private struct AnswerView: View {
-    let answer: Answer
-    @Environment(Store.self) private var store
-    @Environment(\.openURL) private var openURL
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(answer.text)
-                .font(Fonts.answer)
-                .foregroundStyle(Palette.answerText)
-                .lineSpacing(0.5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-
-            if !answer.links.isEmpty {
-                VStack(alignment: .leading, spacing: M.listRowPitch - M.listRowHeight) {
-                    ForEach(answer.links, id: \.title) { link in
-                        HStack(spacing: 0) {
-                            Circle()
-                                .fill(Palette.bullet)
-                                .frame(width: M.bulletDiameter, height: M.bulletDiameter)
-                                .frame(width: M.listTextIndent, alignment: .leading)
-                                .offset(x: 1)
-                            Button { openURL(link.url) } label: {
-                                Text(link.title)
-                                    .font(Fonts.answer)
-                                    .underline()
-                                    .foregroundStyle(Palette.answerText)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(.isLink)
-                        }
-                        .frame(height: M.listRowHeight)
-                    }
-                }
-                .padding(.top, M.answerToListGap)
-            }
-
-            if store.showSources, let first = answer.sources.first {
-                HStack(spacing: M.chipSpacing) {
-                    Button { openURL(first.url) } label: { Chip(text: first.domain) }
-                        .buttonStyle(.plain)
-                    if answer.sources.count > 1 {
-                        Chip(text: "+\(answer.sources.count - 1)", square: true)
-                            .accessibilityLabel("+\(answer.sources.count - 1) sources")
-                    }
-                }
-                .padding(.top, M.listToSourcesGap)
-                .offset(x: -2)
-            }
         }
     }
 }
@@ -289,12 +197,11 @@ private struct ReadAloudButton: View {
 
 private struct Chip: View {
     let text: String
-    var square = false
     var body: some View {
         Text(text)
             .font(Fonts.chip)
             .foregroundStyle(Palette.chipText)
-            .padding(.horizontal, square ? 4 : M.chipHPad)
+            .padding(.horizontal, M.chipHPad)
             .frame(minWidth: M.chipHeight, minHeight: M.chipHeight)
             .background(Capsule().fill(Palette.chip))
     }

@@ -6,7 +6,7 @@ An original macOS voice-dictation application inspired by the public desktop exp
 
 ## Run
 
-Requires macOS 14 or later. Quit any old FlowDesk instance, then open `build/Yapper.app` or double-click `run.command`. The launcher uses an existing signed app without rebuilding; a source checkout builds it first. New users should use a notarized release and keep the app in Applications.
+Requires macOS 14 or later. Quit any running Yapper, then open `build/Yapper.app` or double-click `run.command`. The launcher uses an existing signed app without rebuilding; a source checkout builds it first. New users should use a notarized release and keep the app in Applications.
 
 The installer is generated with `sh package-dmg.sh`. Open the resulting `Yapper.dmg`, drag Yapper to Applications, eject the disk image, and launch Yapper from Applications. The image contains only the signed app and the Applications shortcut, not source files or a saved profile.
 
@@ -49,6 +49,6 @@ Installed Yapper stores its own profile in `~/Library/Application Support/Yapper
 
 ## Tests
 
-Run `swiftc native/ProfileStore.swift native/TranscriptProcessor.swift tests/native-profile.swift -o /tmp/flowdesk-profile-check && /tmp/flowdesk-profile-check` to test the native profile, migration compatibility, formatting and note versions. Run `sh tests/native-check.sh` in an interactive Mac session to check persistence between two isolated application processes. Neither test requests microphone access.
+Run `swiftc native/ProfileStore.swift native/TranscriptProcessor.swift tests/native-profile.swift -o /tmp/yapper-profile-check && /tmp/yapper-profile-check` to test the native profile, migration compatibility, formatting and note versions. Run `sh tests/native-check.sh` in an interactive Mac session to check persistence between two isolated application processes. Neither test requests microphone access.
 
 Native bar geometry, state transitions, audio-level smoothing, and edge docking are covered by automated checks. Live microphone use and external-app insertion still require manual verification in an interactive Mac session. Team sync, cloud accounts, meeting transcription and command mode are outside this build. The product is not affiliated with Wispr Flow.

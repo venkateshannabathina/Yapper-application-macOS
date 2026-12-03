@@ -26,9 +26,6 @@ enum M {
     // Toolbar controls (centers, window coordinates)
     static let glassButtonDiameter: CGFloat = 36
     static let sidebarToggleCenter = CGPoint(x: 112, y: 26)  // 40 pt right of the zoom light (72)
-    static let newConversationCollapsedCenter = CGPoint(x: 156, y: 26) // next to the toggle when the sidebar is hidden
-    static let displayModeCenter = CGPoint(x: 310, y: 26)   // AXMenuButton 292,8 36×36
-    static let newConversationCenter = CGPoint(x: 362, y: 26) // visual circle 345…380
     static let settingsTrailingCenter: CGFloat = 26           // AXSearchField 869,7 38×38 → 914-888
 
     // Conversation pane
