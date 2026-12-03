@@ -162,9 +162,11 @@ final class Dictation: NSObject {
                 }
             }
         }
-        // Earbud taps normally record from a local mic (opening an earbud mic switches it to call
-        // mode, where taps may not arrive). A Bluetooth mic the user picked by name is honoured.
-        if trigger == .bluetoothEarbuds && !Microphones.isBluetooth(microphoneUID) {
+        // Auto records from connected earphones for every trigger, double-taps included (the user
+        // wants their earphone mic even though call mode can swallow a stop tap; Fn / the bar's stop
+        // still work). A local mic is used for taps only when no earphone mic is in play.
+        let chosen = Microphones.resolve(microphoneUID)
+        if trigger == .bluetoothEarbuds && chosen?.isBluetooth != true {
             guard let local=Microphones.bluetoothGestureInput(preferredUID:microphoneUID),
                   let microphone=LocalMicrophoneCapture(uid:local.uid,receive:receive) else {
                 fail("Bluetooth gestures require a local microphone. Connect a microphone and try again.")
@@ -178,7 +180,7 @@ final class Dictation: NSObject {
             }
         } else {
             let audio=AVAudioEngine(),input=audio.inputNode
-            guard Microphones.select(microphoneUID,on:input) else {
+            guard Microphones.select(chosen?.uid ?? microphoneUID,on:input) else {
                 fail("The selected microphone is unavailable. Choose another microphone in Settings.")
                 return
             }

@@ -30,10 +30,10 @@ struct VoicePage: View {
                 SettingsRow(title: "Microphone",
                             hint: selectedMicIsBluetooth
                                 ? "Yapper records from your earbuds, even for double-taps. Earbud mics switch to call mode: quality drops and a double-tap may not stop recording — use Fn or the bar's stop button."
-                                : "Auto uses your Mac's default input. Earbud double-taps record from your Mac's mic so taps keep working; pick your earbuds here to record from them instead.") {
+                                : "Auto uses your earphones' mic whenever they're connected, otherwise your Mac's mic. If a double-tap doesn't stop recording, use Fn or the bar's stop button.") {
                     Picker("Microphone", selection: Binding(get: { micUID },
                                                             set: { model.setSetting("microphoneUID", $0) })) {
-                        Text(Microphones.defaultName.map { "Auto (\($0))" } ?? "Auto").tag("")
+                        Text(Microphones.resolve("").map { "Auto (\($0.name))" } ?? "Auto").tag("")
                         if !microphones.isEmpty { Divider() }
                         ForEach(microphones) { mic in Text(mic.name).tag(mic.uid) }
                         if !micUID.isEmpty, !microphones.contains(where: { $0.uid == micUID }) {

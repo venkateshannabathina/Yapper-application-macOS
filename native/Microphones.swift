@@ -61,9 +61,18 @@ enum Microphones {
         // With Auto the engine reads through a hidden aggregate of the default input; report that input.
         return all.first { $0.id == id } ?? defaultID.flatMap { d in all.first { $0.id == d } }
     }
+    /// Auto: connected earphones first (Bluetooth, then any other headset/USB mic the Mac made its
+    /// default), otherwise the Mac's default input. A mic the user picked by name always wins.
+    static func resolve(_ uid: String) -> MicrophoneDevice? {
+        let all = devices()
+        if !uid.isEmpty { return all.first { $0.uid == uid } }
+        if let earphones = all.first(where: { $0.isBluetooth }) { return earphones }
+        return defaultID.flatMap { d in all.first { $0.id == d } }
+    }
     /// What an earbud double-tap records from with this setting (see Dictation.beginRecording).
     static func earbudTapInput(preferredUID: String) -> MicrophoneDevice? {
-        isBluetooth(preferredUID) ? devices().first { $0.uid == preferredUID } : bluetoothGestureInput(preferredUID: preferredUID)
+        let chosen = resolve(preferredUID)
+        return chosen?.isBluetooth == true ? chosen : bluetoothGestureInput(preferredUID: preferredUID)
     }
 
     /// Opening a Bluetooth microphone switches classic headsets into HFP,

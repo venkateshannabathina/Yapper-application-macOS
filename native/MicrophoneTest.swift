@@ -15,7 +15,8 @@ final class MicrophoneTest: ObservableObject {
     func start(uid: String) {
         stop(); problem = ""
         let audio = AVAudioEngine(), input = audio.inputNode
-        guard Microphones.select(uid, on: input) else { problem = "The selected microphone isn't connected."; return }
+        // Same choice dictation makes, so the test shows what dictation will really hear.
+        guard Microphones.select(Microphones.resolve(uid)?.uid ?? uid, on: input) else { problem = "The selected microphone isn't connected."; return }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { problem = "No microphone input is available."; return }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
