@@ -132,8 +132,8 @@ private struct AgentReplyView: View {
     let sent: Date
     /// False when the message went into an open chat that can't report back (ChatGPT's chat).
     let expectsReply: Bool
-    /// Codex runs and read-back answers allow up to 10 minutes; Claude also reports over MCP.
-    private let patience: TimeInterval = 11 * 60
+    /// Codex runs take up to 10 minutes and read-back answers up to 30; Claude may also report over MCP.
+    private var patience: TimeInterval { agent == "ChatGPT" ? 11 * 60 : 31 * 60 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

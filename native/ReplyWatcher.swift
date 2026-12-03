@@ -10,8 +10,8 @@ import FoundationModels
 enum ReplyWatcher {
     private static let queue = DispatchQueue(label: "studio.yapper.local.reply-watcher")
     private static let pollEvery: TimeInterval = 1
-    /// Long enough for a real task (a coding agent can work for minutes).
-    private static let timeLimit: TimeInterval = 10 * 60
+    /// Long enough for a real task (a Claude coding session can work for half an hour).
+    private static let timeLimit: TimeInterval = 30 * 60
 
     /// Watches `pid`'s focused window for the answer to `sent`; `done` runs on the main queue
     /// with a reply, or a failed reply when no answer could be read.
@@ -95,7 +95,7 @@ enum ReplyWatcher {
 
     /// Labels the apps put around messages: times, "ChatGPT said:", "Latest response".
     private static func isChrome(_ line: String) -> Bool {
-        line.range(of: #"^(\d{1,2}:\d{2}( ?[AaPp]\.? ?[Mm]\.?)?|Just now|\d+ (seconds?|minutes?) ago|(You|ChatGPT|Claude) said:|Claude responded:.*|Latest response|Thought for .*|Edited|Copy|Retry|in progress|not done|done|running|pending|completed)$"#,
+        line.range(of: #"^(\d{1,2}:\d{2}( ?[AaPp]\.? ?[Mm]\.?)?|Just now|\d+ (seconds?|minutes?) ago|(You|ChatGPT|Claude) said:|Claude responded:.*|Latest response|Thought for .*|Edited|Copy|Retry|in progress|not done|done|running|pending|completed|Thinking|Working|Chat mode|Stopped)$"#,
                    options: .regularExpression) != nil
     }
 
