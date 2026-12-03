@@ -162,11 +162,11 @@ final class Dictation: NSObject {
                 }
             }
         }
-        // Auto records from connected earphones for every trigger, double-taps included (the user
-        // wants their earphone mic even though call mode can swallow a stop tap; Fn / the bar's stop
-        // still work). A local mic is used for taps only when no earphone mic is in play.
+        // Earbud double-taps always record from a local mic: opening the earbuds' mic switches
+        // them to call mode, where the next double-tap goes to Siri instead of reaching Yapper.
+        // Every other trigger uses `chosen` (Auto prefers connected earphones).
         let chosen = Microphones.resolve(microphoneUID)
-        if trigger == .bluetoothEarbuds && chosen?.isBluetooth != true {
+        if trigger == .bluetoothEarbuds {
             guard let local=Microphones.bluetoothGestureInput(preferredUID:microphoneUID),
                   let microphone=LocalMicrophoneCapture(uid:local.uid,receive:receive) else {
                 fail("Bluetooth gestures require a local microphone. Connect a microphone and try again.")

@@ -48,10 +48,6 @@ enum Microphones {
         return id
     }
     static var defaultName: String? {defaultID.flatMap{string($0,kAudioObjectPropertyName)}}
-    /// True when `uid` names a connected Bluetooth microphone (false for Auto / "").
-    static func isBluetooth(_ uid: String) -> Bool {
-        !uid.isEmpty && devices().first { $0.uid == uid }?.isBluetooth == true
-    }
     /// The device an engine's input is actually reading from right now.
     static func current(on input: AVAudioInputNode) -> MicrophoneDevice? {
         guard let unit = input.audioUnit else { return nil }
@@ -69,10 +65,9 @@ enum Microphones {
         if let earphones = all.first(where: { $0.isBluetooth }) { return earphones }
         return defaultID.flatMap { d in all.first { $0.id == d } }
     }
-    /// What an earbud double-tap records from with this setting (see Dictation.beginRecording).
+    /// What an earbud double-tap records from: always a local mic (see Dictation.beginRecording).
     static func earbudTapInput(preferredUID: String) -> MicrophoneDevice? {
-        let chosen = resolve(preferredUID)
-        return chosen?.isBluetooth == true ? chosen : bluetoothGestureInput(preferredUID: preferredUID)
+        bluetoothGestureInput(preferredUID: preferredUID)
     }
 
     /// Opening a Bluetooth microphone switches classic headsets into HFP,

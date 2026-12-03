@@ -29,8 +29,8 @@ struct VoicePage: View {
             SettingsCard {
                 SettingsRow(title: "Microphone",
                             hint: selectedMicIsBluetooth
-                                ? "Yapper records from your earbuds, even for double-taps. Earbud mics switch to call mode: quality drops and a double-tap may not stop recording — use Fn or the bar's stop button."
-                                : "Auto uses your earphones' mic whenever they're connected, otherwise your Mac's mic. If a double-tap doesn't stop recording, use Fn or the bar's stop button.") {
+                                ? "Fn, hold and hands-free record from your earbuds. Earbud double-taps record from your Mac's mic, because using the earbud mic makes the next double-tap open Siri."
+                                : "Auto uses your earphones' mic whenever they're connected, otherwise your Mac's mic. Earbud double-taps always use your Mac's mic, so the tap keeps working instead of opening Siri.") {
                     Picker("Microphone", selection: Binding(get: { micUID },
                                                             set: { model.setSetting("microphoneUID", $0) })) {
                         Text(Microphones.resolve("").map { "Auto (\($0.name))" } ?? "Auto").tag("")
