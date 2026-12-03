@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ConversationView: View {
     @Environment(Store.self) private var store
+    @EnvironmentObject private var model: FlowModel
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -29,7 +30,7 @@ struct ConversationView: View {
                     .toolbarTopEdge()
                 }
             } else {
-                Color.clear
+                DictationThread(transcripts: model.history.reversed())
             }
 
             if let notice = store.unavailableNotice {
@@ -48,15 +49,53 @@ private struct UserBubble: View {
         Text(text)
             .font(Fonts.bubble)
             .foregroundStyle(Palette.bubbleText)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, M.bubbleHPad)
-            .frame(height: M.bubbleHeight)
+            .padding(.vertical, 7)
+            .frame(minHeight: M.bubbleHeight)
             .background {
+                // One line: a 33 pt capsule, as in Siri. Longer dictations wrap into a rounded bubble.
                 ZStack {
-                    Capsule(style: .continuous).fill(Palette.bubble)
+                    RoundedRectangle(cornerRadius: M.bubbleHeight / 2, style: .continuous).fill(Palette.bubble)
                     BubbleTail().fill(Palette.bubble)
                 }
             }
             .textSelection(.enabled)
+    }
+}
+
+/// Yapper's dictated transcripts, oldest first, shown as Siri user bubbles. New dictations
+/// appear at the bottom and the thread scrolls to them.
+private struct DictationThread: View {
+    let transcripts: [TranscriptEntry]
+
+    var body: some View {
+        GeometryReader { geo in
+            let column = M.columnWidth(forPane: geo.size.width)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .trailing, spacing: 14) {
+                        ForEach(transcripts) { entry in
+                            UserBubble(text: entry.text)
+                                .frame(maxWidth: column * 0.8, alignment: .trailing)
+                                .help(entry.date.formatted(date: .abbreviated, time: .shortened))
+                                .id(entry.id)
+                        }
+                    }
+                    .padding(.top, M.bubbleTop - M.toolbarHeight)
+                    .padding(.trailing, M.bubbleColumnInset)
+                    .frame(width: column, alignment: .trailing)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 90)   // clear of the footer notice
+                }
+                .scrollIndicators(.automatic)
+                .toolbarTopEdge()
+                .onAppear { proxy.scrollTo(transcripts.last?.id, anchor: .bottom) }
+                .onChange(of: transcripts.last?.id) { _, last in
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(last, anchor: .bottom) }
+                }
+            }
+        }
     }
 }
 

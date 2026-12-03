@@ -72,7 +72,8 @@ final class Store {
             Conversation(title: "Weather in Cupertino", preview: "It\u{2019}s currently 68\u{B0} and sunny in Cupertino.", prompt: "weather", section: "September"),
             Conversation(title: "Convert 5 miles to km", preview: "5 miles is about 8.05 kilometers.", prompt: "5 miles to km", section: "September"),
         ]
-        selection = conversations[4].id
+        // No sample selected: the main pane opens on Yapper's dictation thread.
+        selection = nil
     }
 
     var sections: [(String, [Conversation])] {
