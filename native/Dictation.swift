@@ -17,7 +17,9 @@ final class Dictation: NSObject {
         didSet { recordingBar.setEnabled(showBar) }
     }
     private let onState: (String, String) -> Void
-    private let onFinal: (String, UUID) -> Void
+    /// Text, delivery id, and whether it was dictated hands-free (earbud double-tap or the
+    /// hands-free shortcut), when the user may be away from the screen.
+    private let onFinal: (String, UUID, Bool) -> Void
     private enum Phase { case idle, requesting, recording, processing, delivering }
     private enum Trigger { case button, hold, handsFree, headset, bluetoothEarbuds }
     private var trigger = Trigger.button
@@ -72,7 +74,7 @@ final class Dictation: NSObject {
         return router
     }()
 
-    init(onState: @escaping (String, String) -> Void, onFinal: @escaping (String, UUID) -> Void) {
+    init(onState: @escaping (String, String) -> Void, onFinal: @escaping (String, UUID, Bool) -> Void) {
         self.onState=onState;self.onFinal=onFinal
     }
 
@@ -314,7 +316,7 @@ final class Dictation: NSObject {
         phase = .delivering
         deliveryID = id
         showHUD("Processing")
-        onFinal(text, id)
+        onFinal(text, id, trigger == .bluetoothEarbuds || trigger == .handsFree)
     }
 
     func stop() {
@@ -402,13 +404,13 @@ final class Dictation: NSObject {
     }
 
     /// Test hook: treat typed text as a just-finished dictation (see YAPPER_TEST_SEND in Host).
-    func deliverTyped(_ text: String) {
+    func deliverTyped(_ text: String, handsFree: Bool = false) {
         guard phase == .idle else { return }
         let id = UUID()
         submitOnDelivery = false
         target = TextDelivery.capture()
         phase = .delivering; deliveryID = id
-        onFinal(text, id)
+        onFinal(text, id, handsFree)
     }
 
     /// The delivery ID protects against a callback from an earlier recording.

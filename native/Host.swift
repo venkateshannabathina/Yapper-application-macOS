@@ -28,14 +28,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if state == "recording" && self.recordingStart == nil { self.recordingStart = Date(); self.recordingEnd = nil }
         if state == "idle" || state == "error" { self.recordingStart = nil; self.recordingEnd = nil }
         model.speechState=state;model.speechMessage=message
-    }, onFinal: { [weak self] raw, id in
+    }, onFinal: { [weak self] raw, id, handsFree in
         guard let self, let model=self.model else { return }
         let duration = self.recordingStart.map { Int((self.recordingEnd ?? Date()).timeIntervalSince($0) * 1000) } ?? 0
         // "ChatGPT, …" / "Claude, …" goes to that app; history keeps the message without the name.
         if let route = AgentRoute.parse(raw) {
-            // ChatGPT already open: the message goes into the chat on screen. That chat can't
-            // report back over MCP, so no summary is expected (no request id, no tag).
-            let live = route.agent == .chatGPT && route.agent.appURL.flatMap { route.agent.running(at: $0) } != nil
+            // At the desk with ChatGPT open: the message goes into the chat on screen. That chat
+            // can't report back over MCP, so no summary is expected (no request id, no tag).
+            // Hands-free always gets a summary, so it runs through Codex below instead.
+            let live = route.agent == .chatGPT && !(handsFree && CodexRunner.executable != nil)
+                && route.agent.appURL.flatMap { route.agent.running(at: $0) } != nil
             // The tag lets the agent's report (via yapper-mcp) find this dictation again.
             let requestID=String(UUID().uuidString.prefix(4))
             var extra=["agent":route.agent.name]
@@ -46,7 +48,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.voice.send(result.text,to:route.agent,id:id){sent in if !sent {model.notify("Could not send to \(route.agent.name). Text is available for copying.")}}
                 return
             }
-            // ChatGPT closed: run the request through ChatGPT's own Codex in the background and
+            // ChatGPT closed, or hands-free: run the request through ChatGPT's own Codex in the background and
             // show its answer as the summary.
             if route.agent == .chatGPT, CodexRunner.executable != nil {
                 self.voice.finishInHub(id)
@@ -113,7 +115,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Test-only: with an isolated test profile, YAPPER_TEST_SEND="ChatGPT, …" runs that text through
         // the same path as a finished dictation, so routing can be checked without speaking.
         if env["FLOWDESK_DATA_DIR"] != nil, let typed=env["YAPPER_TEST_SEND"], !typed.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline:.now()+2){ [weak self] in self?.voice.deliverTyped(typed) }
+            DispatchQueue.main.asyncAfter(deadline:.now()+2){ [weak self] in self?.voice.deliverTyped(typed,handsFree:env["YAPPER_TEST_HANDSFREE"] != nil) }
         }
         // Siri-style window: wide, unified toolbar (traffic lights centred in a 52 pt bar), no
         // portrait aspect lock. SiriMainView draws the toolbar buttons and the dark theme.
