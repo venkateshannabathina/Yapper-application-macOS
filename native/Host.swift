@@ -83,6 +83,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onShortcutSuspend={ [weak self] in self?.voice.suspendShortcuts() }
         model.onShortcutApply={ [weak self] config in self?.voice.installShortcuts(config) }
         model.onShortcutRestore={ [weak self] config in self?.voice.installShortcuts(config,allowPartial:true) }
+        // Test-only: with an isolated test profile, YAPPER_TEST_SEND="ChatGPT, …" runs that text through
+        // the same path as a finished dictation, so routing can be checked without speaking.
+        if env["FLOWDESK_DATA_DIR"] != nil, let typed=env["YAPPER_TEST_SEND"], !typed.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline:.now()+2){ [weak self] in self?.voice.deliverTyped(typed) }
+        }
         // Siri-style window: wide, unified toolbar (traffic lights centred in a 52 pt bar), no
         // portrait aspect lock. SiriMainView draws the toolbar buttons and the dark theme.
         window=NSWindow(contentRect:NSRect(x:0,y:0,width:914,height:680),

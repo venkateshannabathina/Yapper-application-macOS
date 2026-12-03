@@ -388,6 +388,16 @@ final class Dictation: NSObject {
         insert(text, id: id) { _ in }
     }
 
+    /// Test hook: treat typed text as a just-finished dictation (see YAPPER_TEST_SEND in Host).
+    func deliverTyped(_ text: String) {
+        guard phase == .idle else { return }
+        let id = UUID()
+        submitOnDelivery = false
+        target = TextDelivery.capture()
+        phase = .delivering; deliveryID = id
+        onFinal(text, id)
+    }
+
     /// The delivery ID protects against a callback from an earlier recording.
     func insert(_ text: String, id: UUID, completion: @escaping (Bool) -> Void) {
         guard phase == .delivering, deliveryID == id else { return }
