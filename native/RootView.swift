@@ -84,6 +84,7 @@ struct RootView: View {
 /// Toolbar controls positioned to the measured centres (see Metrics.swift).
 private struct ToolbarControls: View {
     @Environment(Store.self) private var store
+    @EnvironmentObject private var model: FlowModel
 
     var body: some View {
         GeometryReader { geo in
@@ -97,6 +98,17 @@ private struct ToolbarControls: View {
             .help(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
             .accessibilityLabel(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
             .position(M.sidebarToggleCenter)
+
+            // Starts an empty session beside the sidebar toggle.
+            Button {
+                withAnimation(.smooth(duration: 0.2)) { model.newSession() }
+            } label: {
+                GlassGlyph(systemName: "square.and.pencil")
+            }
+            .buttonStyle(.plain)
+            .help("New Session (⌘N)")
+            .accessibilityLabel("New Session")
+            .position(x: M.sidebarToggleCenter.x + M.glassButtonDiameter + 8, y: M.sidebarToggleCenter.y)
 
             // Flips the main window to the settings pages in place (RootView shows the back button).
             Button {

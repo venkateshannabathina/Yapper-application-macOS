@@ -13,21 +13,57 @@ struct TranscriptEntry: Identifiable {
     let agent: String?; let requestID: String?; let reply: Reply?
     /// Dictated hands-free (earbud double-tap or the hands-free shortcut).
     let handsFree: Bool
+    /// The session it belongs to. Dictations from before sessions existed share one.
+    let session: String
     init?(_ raw:[String:Any]) {
         guard let id=raw["id"] as? String,let text=raw["text"] as? String else{return nil}
         self.id=id;self.text=text;date=ProfileStore.date(raw["createdAt"] as? String ?? "")
+        session=raw["session"] as? String ?? DictationSession.earlier
         agent=raw["agent"] as? String;requestID=raw["requestID"] as? String;handsFree=raw["handsFree"] as? Bool ?? false
         reply=(raw["reply"] as? [String:Any]).flatMap{r in (r["summary"] as? String).map{Reply(summary:$0,bullets:r["bullets"] as? [String] ?? [],failed:r["failed"] as? Bool ?? false)}}
     }
 }
+/// A run of dictations the user keeps together, like a chat. It exists through its entries:
+/// a new session has no record until its first dictation is saved.
+struct DictationSession: Identifiable {
+    static let earlier = "earlier"
+    let id: String
+    /// Newest first.
+    let entries: [TranscriptEntry]
+    var title: String { id == Self.earlier ? "Earlier Dictations" : entries.last?.text ?? "New Session" }
+    var updated: Date { entries.first?.date ?? .distantPast }
+}
+
 final class FlowModel: ObservableObject {
     let store: ProfileStore
     @Published private(set) var profile:[String:Any] { didSet { rebuildLists() } }
     /// Parsed once per profile change. Views read these on every refresh (live dictation text
     /// refreshes several times a second), so they must not re-parse the whole history each time.
     private(set) var history:[TranscriptEntry]=[]
+    /// Sessions with at least one dictation, most recently used first.
+    private(set) var sessions:[DictationSession]=[]
     private func rebuildLists() {
         history=(profile["history"] as? [[String:Any]] ?? []).compactMap(TranscriptEntry.init).sorted{$0.date>$1.date}
+        sessions=Dictionary(grouping:history,by:\.session).map{DictationSession(id:$0.key,entries:$0.value)}.sorted{$0.updated>$1.updated}
+    }
+    /// The session on screen, which new dictations join. Until one is chosen, the latest.
+    var currentSessionID:String{settings["currentSession"] as? String ?? sessions.first?.id ?? UUID().uuidString}
+    /// The current session's dictations, newest first (empty for a new session).
+    var currentEntries:[TranscriptEntry]{sessions.first{$0.id==currentSessionID}?.entries ?? []}
+    /// Starts an empty session; it's saved with its first dictation, so unused ones leave nothing behind.
+    func newSession(){selectSession(UUID().uuidString)}
+    func selectSession(_ id:String){
+        guard id != settings["currentSession"] as? String else{return}
+        change{p in var s=p["settings"] as? [String:Any] ?? [:];s["currentSession"]=id;p["settings"]=s}
+    }
+    /// Removes the session's dictations. If it was on screen, the next most recent one is shown.
+    func deleteSession(_ id:String){
+        change{p in
+            p["history"]=(p["history"] as? [[String:Any]] ?? []).filter{($0["session"] as? String ?? DictationSession.earlier) != id}
+            var s=p["settings"] as? [String:Any] ?? [:]
+            if s["currentSession"] as? String == id {s.removeValue(forKey:"currentSession")}
+            p["settings"]=s
+        }
     }
     @Published var speechState="idle"
     @Published var speechMessage=""
@@ -157,7 +193,7 @@ final class FlowModel: ObservableObject {
         if let entry=history.first(where:{$0.requestID==requestID}){onReplyAttached?(entry)}
         return true
     }
-    func recordTranscript(_ raw:String,duration:Int,extra:[String:Any]=[:])->(text:String,saved:Bool){do{let result=try store.transcript(raw,duration:duration,extra:extra);if result.saved{profile=result.profile};return(result.text,result.saved)}catch{notify("Transcript could not be saved");return(raw,false)}}
+    func recordTranscript(_ raw:String,duration:Int,extra:[String:Any]=[:])->(text:String,saved:Bool){do{let result=try store.transcript(raw,duration:duration,session:currentSessionID,extra:extra);if result.saved{profile=result.profile};return(result.text,result.saved)}catch{notify("Transcript could not be saved");return(raw,false)}}
     func refreshPermissions(){let a=AXIsProcessTrusted(),i=CGPreflightListenEventAccess();if accessibility != a{accessibility=a};if inputMonitoring != i{inputMonitoring=i}}
     func requestAccessibility(){let options=[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary;_ = AXIsProcessTrustedWithOptions(options);refreshPermissions()}
     func requestInputMonitoring(){_ = CGRequestListenEventAccess();refreshPermissions()}

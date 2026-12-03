@@ -57,13 +57,15 @@ struct ProfileStore {
 
     /// Formats and (if history is on) saves a transcript. `profile` is the profile as now stored,
     /// so callers can refresh without reading the file again.
-    /// `extra` adds fields to the saved entry (e.g. the agent a request was sent to).
-    func transcript(_ raw: String, duration: Int, extra: [String:Any] = [:]) throws -> (text:String,saved:Bool,profile:[String:Any]) {
+    /// `extra` adds fields to the saved entry (e.g. the agent a request was sent to). The entry joins
+    /// `session`, which also becomes the current session (so a new one is kept from then on).
+    func transcript(_ raw: String, duration: Int, session: String, extra: [String:Any] = [:]) throws -> (text:String,saved:Bool,profile:[String:Any]) {
         var p = try load(); let revision = p["revision"] as? Int ?? 0
         let text = TranscriptProcessor.format(raw,profile:p)
         guard !text.isEmpty, (p["settings"] as? [String:Any])?["saveHistory"] as? Bool == true else { return (text,false,p) }
         var h=p["history"] as? [[String:Any]] ?? []
-        h.insert(extra.merging(["id":UUID().uuidString,"text":text,"createdAt":Self.stamp(),"durationMs":max(0,duration)]) { $1 },at:0)
+        h.insert(extra.merging(["id":UUID().uuidString,"text":text,"createdAt":Self.stamp(),"durationMs":max(0,duration),"session":session]) { $1 },at:0)
+        var s=p["settings"] as? [String:Any] ?? [:]; s["currentSession"]=session; p["settings"]=s
         p["history"]=h; p["revision"]=revision + 1
         try disk.write(try JSONSerialization.data(withJSONObject:p),replacing:revision)
         return (text,true,p)

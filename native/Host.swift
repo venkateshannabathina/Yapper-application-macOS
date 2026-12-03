@@ -179,6 +179,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func showHome() {window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
     @objc func showSettings() {showHome();MainActor.assumeIsolated { Store.shared.showingSettings = true }}
     @objc func showOnboarding() {showHome();model.beginOnboarding()}
+    /// Also in the menu-bar menu; opens the window so you see the empty session.
+    @MainActor @objc func newSession() {model.newSession();Store.shared.showingSettings=false;showHome()}
     @objc func showPermissions() {showHome();model.beginOnboarding(at:.permissions)}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {showHome();return true}
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
@@ -189,6 +191,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func menus() {
         let bar=NSMenu(),app=NSMenu()
         let root=NSMenuItem();root.submenu=app;bar.addItem(root)
+        app.addItem(withTitle:"New Session",action:#selector(newSession),keyEquivalent:"n").target=self
         app.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",").target=self
         app.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         app.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
@@ -205,6 +208,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let tray=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         tray.button?.image=NSImage(systemSymbolName:"waveform",accessibilityDescription:"Yapper")
         let menu=NSMenu();menu.addItem(withTitle:"Open Yapper",action:#selector(showHome),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"New Session",action:#selector(newSession),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self

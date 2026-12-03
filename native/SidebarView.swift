@@ -1,27 +1,42 @@
 import SwiftUI
 
-/// Your dictations, newest first, grouped by month. Picking one scrolls the thread to it.
+/// Your sessions, most recent first, grouped by when they were last used. Picking one shows its
+/// dictations; new dictations join it.
 struct SidebarView: View {
-    @Environment(Store.self) private var store
     @EnvironmentObject private var model: FlowModel
+    @State private var deleting: DictationSession?
 
     private static let month: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("LLLL"); return f }()
     private static let monthYear: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("LLLL yyyy"); return f }()
 
-    private var sections: [(String, [TranscriptEntry])] {
-        let calendar = Calendar.current, thisYear = calendar.component(.year, from: Date())
-        var order: [String] = [], groups: [String: [TranscriptEntry]] = [:]
-        for entry in model.history {
-            let title = (calendar.component(.year, from: entry.date) == thisYear ? Self.month : Self.monthYear).string(from: entry.date)
+    private static func section(for date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "Today" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: Date())).day ?? 0
+        if days < 7 { return "Previous 7 Days" }
+        if days < 30 { return "Previous 30 Days" }
+        return (calendar.component(.year, from: date) == calendar.component(.year, from: Date()) ? month : monthYear).string(from: date)
+    }
+
+    private var sections: [(String, [DictationSession])] {
+        var order: [String] = [], groups: [String: [DictationSession]] = [:]
+        for session in model.sessions {
+            let title = Self.section(for: session.updated)
             if groups[title] == nil { order.append(title) }
-            groups[title, default: []].append(entry)
+            groups[title, default: []].append(session)
         }
         return order.map { ($0, groups[$0]!) }
     }
 
     var body: some View {
+        let current = model.currentSessionID
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 0) {
+                // A new session that has no dictations yet still shows where you are.
+                if !model.sessions.contains(where: { $0.id == current }) {
+                    NewSessionRow().padding(.bottom, 6)
+                }
                 ForEach(sections, id: \.0) { section, items in
                     Text(section)
                         .font(Fonts.sectionHeader)
@@ -29,9 +44,9 @@ struct SidebarView: View {
                         .padding(.leading, M.sectionHeaderX)
                         .frame(width: M.rowWidth, height: M.sectionHeaderHeight, alignment: .topLeading)
                         .accessibilityAddTraits(.isHeader)
-                    ForEach(items) { entry in
-                        DictationRow(entry: entry, selected: store.focusedEntry == entry.id)
-                            .onTapGesture { store.focusedEntry = entry.id }
+                    ForEach(items) { session in
+                        SessionRow(session: session, selected: session.id == current, delete: { deleting = session })
+                            .onTapGesture { model.selectSession(session.id) }
                     }
                 }
             }
@@ -40,7 +55,12 @@ struct SidebarView: View {
         .contentMargins(.bottom, 16, for: .scrollContent)
         .contentMargins(.bottom, 16, for: .scrollIndicators)
         .toolbarTopEdge()
-        .accessibilityLabel("Sidebar")
+        .accessibilityLabel("Sessions")
+        .confirmationDialog("Delete this session?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { session in
+            Button("Delete \(session.entries.count == 1 ? "1 Dictation" : "\(session.entries.count) Dictations")", role: .destructive) { model.deleteSession(session.id) }
+        } message: { _ in
+            Text("Its dictations and summaries are removed from Yapper. This can't be undone.")
+        }
     }
 }
 
@@ -63,26 +83,52 @@ extension View {
     }
 }
 
-private struct DictationRow: View {
-    let entry: TranscriptEntry
-    let selected: Bool
+/// The selected row for a session that has nothing in it yet.
+private struct NewSessionRow: View {
+    var body: some View {
+        RowLayout(title: "New Session", subtitle: "Dictate to start", selected: true)
+    }
+}
 
-    /// The assistant's summary when there is one, otherwise where the dictation went.
-    private var preview: String {
-        if let reply = entry.reply { return reply.summary }
-        if let agent = entry.agent { return "Sent to \(agent)" }
-        return entry.date.formatted(date: .abbreviated, time: .shortened)
+private struct SessionRow: View {
+    let session: DictationSession
+    let selected: Bool
+    let delete: () -> Void
+
+    /// The latest assistant summary when there is one, otherwise how much is in it and when.
+    private var subtitle: String {
+        if let summary = session.entries.first(where: { $0.reply != nil })?.reply?.summary { return summary }
+        let count = session.entries.count == 1 ? "1 dictation" : "\(session.entries.count) dictations"
+        return "\(count) · \(session.updated.formatted(date: .abbreviated, time: .shortened))"
     }
 
     var body: some View {
+        RowLayout(title: session.title, subtitle: subtitle, selected: selected)
+            .contextMenu {
+                Button("Copy Session") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(session.entries.reversed().map(\.text).joined(separator: "\n\n"), forType: .string)
+                }
+                Divider()
+                Button("Delete Session…", role: .destructive, action: delete)
+            }
+    }
+}
+
+private struct RowLayout: View {
+    let title: String
+    let subtitle: String
+    let selected: Bool
+
+    var body: some View {
         VStack(alignment: .leading, spacing: M.titleSubtitleSpacing) {
-            Text(entry.text)
+            Text(title)
                 .font(Fonts.rowTitle)
                 .foregroundStyle(Palette.rowTitle)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(preview)
+            Text(subtitle)
                 .font(Fonts.rowSubtitle)
                 .foregroundStyle(Palette.secondary)
                 .lineLimit(2)
@@ -101,11 +147,7 @@ private struct DictationRow: View {
         .padding(.leading, M.cellInset)
         .frame(width: M.rowWidth, alignment: .leading)
         .contentShape(Rectangle())
-        .contextMenu {
-            Button("Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(entry.text, forType: .string)
-            }
-        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }

@@ -1,11 +1,22 @@
 import SwiftUI
 
-/// The main pane: every dictation as a bubble, with an assistant's summary under the ones sent to it.
+/// The main pane: the current session's dictations as bubbles, with an assistant's summary under
+/// the ones sent to it. A new session shows a short prompt until its first dictation.
 struct ConversationView: View {
     @EnvironmentObject private var model: FlowModel
 
     var body: some View {
-        DictationThread(transcripts: model.history.reversed())
+        let entries = model.currentEntries
+        if entries.isEmpty {
+            VStack(spacing: 6) {
+                Text("New Session").font(Fonts.answer).foregroundStyle(Palette.answerText)
+                Text("Dictate anywhere and it lands here.").font(Fonts.chip).foregroundStyle(Palette.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            // A fresh thread per session, so switching starts at that session's latest dictation.
+            DictationThread(transcripts: entries.reversed()).id(model.currentSessionID)
+        }
     }
 }
 
@@ -33,7 +44,6 @@ private struct UserBubble: View {
 /// Yapper's dictated transcripts, oldest first like a chat, shown as Siri user bubbles. A new
 /// dictation appears at the bottom and the thread scrolls down to it.
 private struct DictationThread: View {
-    @Environment(Store.self) private var store
     let transcripts: [TranscriptEntry]
     private static let end = "thread-end"
 
@@ -76,11 +86,6 @@ private struct DictationThread: View {
                 // An agent's summary arriving under the latest bubble makes it taller; keep it in view.
                 .onChange(of: transcripts.last?.reply?.summary) { _, _ in
                     withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(Self.end, anchor: .bottom) }
-                }
-                // Picked in the sidebar.
-                .onChange(of: store.focusedEntry) { _, picked in
-                    guard let picked else { return }
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(picked, anchor: .center) }
                 }
             }
         }
