@@ -8,6 +8,8 @@ enum CodexRunner {
     private static let log = Logger(subsystem: "studio.yapper.local", category: "CodexRunner")
     /// Long enough for a real task; a run past this is stopped and reported as unfinished.
     private static let timeLimit: TimeInterval = 10 * 60
+    /// ChatGPT's fast everyday model (from Codex's model list).
+    private static let fastModel = "gpt-6.2-sol"
 
     static var executable: URL? {
         let bundled = URL(fileURLWithPath: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex")
@@ -17,9 +19,9 @@ enum CodexRunner {
     private static let replyFormat = """
 
 
-        Reply for someone listening hands-free: first line is one short sentence with the outcome; \
-        then 2-4 very short bullets, each starting with "- ". Mention anything that needs the user \
-        (a permission, a decision). Plain text, no headings.
+        Reply for someone listening hands-free, in exactly two lines. First line: one short sentence \
+        covering what was done or the answer. Second line: start with "Suggestion: " and give one short \
+        next step, or anything that needs the user (a permission, a decision). Plain text.
         """
 
     /// Runs `message`, then calls `done` on the main queue with a reply in yapper-mcp's shape.
@@ -31,7 +33,10 @@ enum CodexRunner {
         let process = Process()
         process.executableURL = codex
         // read-only: it can look things up and read files, but never changes anything on the Mac.
-        process.arguments = ["exec", "--skip-git-repo-check", "-s", "read-only",
+        // Speed: skip the user's Codex setup (plugins, MCP servers, memories, hooks: ~12 s of start-up
+        // per run) and use the fast model at low effort. Measured: 22 s → 10 s for a short question.
+        process.arguments = ["exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
+                             "-m", fastModel, "-c", "model_reasoning_effort=\"low\"", "-s", "read-only",
                              "-C", FileManager.default.homeDirectoryForCurrentUser.path,
                              "-o", answer.path, message + replyFormat]
         process.standardInput = FileHandle.nullDevice
@@ -66,21 +71,18 @@ enum CodexRunner {
         }
     }
 
-    /// First plain line is the summary; "- " / "• " / "* " / "1." lines are bullets.
+    /// Two lines: what was done, then a suggestion (stored as the reply's only bullet).
+    /// Leading bullet marks and a "Suggestion:" label are removed.
     static func parse(_ text: String) -> [String: Any]? {
-        var summary = ""; var bullets: [String] = []
-        for raw in text.split(whereSeparator: \.isNewline) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty else { continue }
-            if let range = line.range(of: #"^([-•*]|\d+[.)])\s+"#, options: .regularExpression) {
-                bullets.append(String(line[range.upperBound...]))
-            } else if summary.isEmpty {
-                summary = line
-            }
-        }
-        if summary.isEmpty, let first = bullets.first { summary = first; bullets.removeFirst() }
-        guard !summary.isEmpty else { return nil }
-        return ["summary": summary, "bullets": Array(bullets.prefix(6)), "at": ProfileStore.stamp()]
+        let lines = text.split(whereSeparator: \.isNewline).map { line -> String in
+            var s = line.trimmingCharacters(in: .whitespaces)
+            if let r = s.range(of: #"^([-•*]|\d+[.)])\s+"#, options: .regularExpression) { s.removeSubrange(r) }
+            return s
+        }.filter { !$0.isEmpty }
+        guard let summary = lines.first else { return nil }
+        let suggestion = lines.dropFirst().first { $0.lowercased().hasPrefix("suggestion") } ?? lines.dropFirst().first
+        let cleaned = suggestion.map { $0.replacingOccurrences(of: #"^suggestion\s*:\s*"#, with: "", options: [.regularExpression, .caseInsensitive]) }
+        return ["summary": summary, "bullets": cleaned.map { [$0] } ?? [], "at": ProfileStore.stamp()]
     }
 
     private static func failure(_ why: String) -> [String: Any] {

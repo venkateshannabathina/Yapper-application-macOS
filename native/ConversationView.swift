@@ -144,27 +144,23 @@ private struct AgentReplyView: View {
                     .font(Fonts.answer)
                     .foregroundStyle(Palette.answerText)
                     .lineSpacing(0.5)
+                    .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-                if !reply.bullets.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(reply.bullets.indices, id: \.self) { i in
-                            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                                Circle()
-                                    .fill(Palette.bullet)
-                                    .frame(width: M.bulletDiameter, height: M.bulletDiameter)
-                                    .frame(width: M.listTextIndent, alignment: .leading)
-                                    .offset(x: 1, y: -4)
-                                Text(reply.bullets[i])
-                                    .font(Fonts.answer)
-                                    .foregroundStyle(Palette.answerText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .textSelection(.enabled)
-                            }
-                        }
+                // Two lines only: what was done (above), then one suggestion, quieter.
+                if let suggestion = reply.bullets.first {
+                    Label {
+                        Text(suggestion)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    } icon: {
+                        Image(systemName: "lightbulb")
                     }
-                    .padding(.top, M.answerToListGap)
+                    .font(Fonts.chip)
+                    .foregroundStyle(Palette.chipText)
+                    .lineLimit(2)
+                    .padding(.top, 8)
                 }
                 HStack(spacing: 6) {
                     Chip(text: agent)

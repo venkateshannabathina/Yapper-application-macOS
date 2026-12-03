@@ -16,8 +16,8 @@ let repliesDir = dataDir.appendingPathComponent("replies")
 let instructions = """
 Yapper is the user's voice dictation app. Messages it sends you end with a tag like "(Yapper #7F3A)". \
 When you finish a request that carries such a tag, call the `report` tool once with that id, a one-sentence \
-summary, and 2–4 very short bullets (what you did, and anything that needs the user, such as a permission \
-or a decision). The user may be away from the screen, so keep it brief and plain.
+summary of what you did, and one short suggestion (a next step, or anything that needs the user, such as a \
+permission or a decision). The user may be away from the screen, so keep both brief and plain.
 """
 
 let reportTool: [String: Any] = [
@@ -27,9 +27,8 @@ let reportTool: [String: Any] = [
         "type": "object",
         "properties": [
             "request_id": ["type": "string", "description": "The id from the message's (Yapper #id) tag, e.g. 7F3A."],
-            "summary": ["type": "string", "description": "One short sentence: the outcome."],
-            "bullets": ["type": "array", "items": ["type": "string"],
-                        "description": "2–4 very short points: what was done, and anything that needs the user (permissions, decisions)."],
+            "summary": ["type": "string", "description": "One short sentence covering what was done or the answer."],
+            "suggestion": ["type": "string", "description": "One short next step, or anything that needs the user (a permission, a decision)."],
         ],
         "required": ["request_id", "summary"],
     ] as [String: Any],
@@ -55,8 +54,9 @@ func report(_ args: [String: Any]) throws -> String {
     }
     let summary = (args["summary"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     guard !summary.isEmpty else { throw NSError(domain: "yapper", code: 2, userInfo: [NSLocalizedDescriptionKey: "summary is required"]) }
-    let bullets = (args["bullets"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-    let reply: [String: Any] = ["requestID": raw.uppercased(), "summary": summary, "bullets": Array(bullets.prefix(6)),
+    let suggestion = (args["suggestion"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    // Yapper stores the suggestion as the reply's single bullet.
+    let reply: [String: Any] = ["requestID": raw.uppercased(), "summary": summary, "bullets": suggestion.isEmpty ? [] : [suggestion],
                                 "at": ISO8601DateFormatter().string(from: Date())]
     try FileManager.default.createDirectory(at: repliesDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     let file = repliesDir.appendingPathComponent("\(raw.uppercased())-\(UUID().uuidString.prefix(8)).json")

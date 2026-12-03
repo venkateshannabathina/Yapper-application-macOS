@@ -91,7 +91,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     /// A reply as one passage: the summary, then each bullet.
     static func passage(_ reply: TranscriptEntry.Reply) -> String {
-        ([reply.summary] + reply.bullets).map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
+        ([reply.summary] + reply.bullets.prefix(1)).map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
     }
 
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {

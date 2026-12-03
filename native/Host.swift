@@ -58,7 +58,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 return
             }
-            self.voice.send(result.text+" (Yapper #\(requestID))",to:route.agent,id:id){sent in if !sent {model.notify("Could not send to \(route.agent.name). Text is available for copying.")}}
+            let tagged=result.text+" (Yapper #\(requestID))"
+            self.voice.send(tagged,to:route.agent,id:id){ [weak self] sent in
+                guard sent else { model.notify("Could not send to \(route.agent.name). Text is available for copying."); return }
+                // Claude reports over yapper-mcp only where that connection is set up (not in its
+                // Code sessions), so also read the answer off its window; the first one wins.
+                guard route.agent == .claude, let pid=route.agent.appURL.flatMap({ route.agent.running(at: $0) })?.processIdentifier else { return }
+                ReplyWatcher.watch(pid:pid,sent:tagged){ [weak self] reply in
+                    guard let self, self.model.history.first(where:{ $0.requestID == requestID })?.reply == nil else { return }
+                    _ = self.model.attachReply(reply,to:requestID)
+                }
+            }
             return
         }
         // Hands-free into ChatGPT's or Claude's window: once the message is sent, read the answer

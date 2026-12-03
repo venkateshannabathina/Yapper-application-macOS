@@ -9,7 +9,7 @@ import FoundationModels
 /// yapper-mcp's reply shape. Nothing leaves the Mac: the summary is made on-device.
 enum ReplyWatcher {
     private static let queue = DispatchQueue(label: "studio.yapper.local.reply-watcher")
-    private static let pollEvery: TimeInterval = 2
+    private static let pollEvery: TimeInterval = 1
     /// Long enough for a real task (a coding agent can work for minutes).
     private static let timeLimit: TimeInterval = 10 * 60
 
@@ -31,7 +31,7 @@ enum ReplyWatcher {
             if answer != last { last = answer; stableSince = Date() }
             // Done when the app shows no Stop button and the answer has held still a few seconds
             // (longer if a Stop button was never seen, since text may pause between steps).
-            let settle: TimeInterval = sawWork ? 3 : 8
+            let settle: TimeInterval = sawWork ? 1.5 : 4
             if !answer.isEmpty, !busy, Date().timeIntervalSince(stableSince) >= settle { finish(answer.joined(separator: "\n")); return }
             if Date().timeIntervalSince(began) > timeLimit { finish(answer.isEmpty ? nil : answer.joined(separator: "\n")); return }
             queue.asyncAfter(deadline: .now() + pollEvery, execute: poll)
@@ -127,9 +127,10 @@ enum ReplyWatcher {
         if #available(macOS 26.0, *), case .available = SystemLanguageModel.default.availability {
             Task {
                 let session = LanguageModelSession(instructions: """
-                    Summarize an assistant's answer for someone listening hands-free. First line: one \
-                    short sentence with the outcome. Then 2-4 very short bullets, each starting with "- ". \
-                    Mention anything that needs the user (a permission, a decision). Plain text, no headings.
+                    Summarize an assistant's answer for someone listening hands-free, in exactly two \
+                    lines. First line: one short sentence covering what was done or the answer. Second \
+                    line: start with "Suggestion: " and give one short next step, or anything that needs \
+                    the user (a permission, a decision). Plain text.
                     """)
                 if let response = try? await session.respond(to: "Answer to summarize:\n" + String(text.prefix(12_000))),
                    let reply = CodexRunner.parse(response.content) {
@@ -153,13 +154,11 @@ enum ReplyWatcher {
         joined.enumerateSubstrings(in: NSRange(location: 0, length: joined.length), options: .bySentences) { s, _, _, _ in
             if let s = s?.trimmingCharacters(in: .whitespaces), !s.isEmpty { sentences.append(s) }
         }
+        // Line 1: the opening sentence. Line 2: a sentence that advises or asks something of the user.
         let summary = clip(sentences.first ?? text, 160)
-        let listed = lines.compactMap { line -> String? in
-            guard let r = line.range(of: #"^([-•*]|\d+[.)])\s+"#, options: .regularExpression) else { return nil }
-            return clip(String(line[r.upperBound...]), 110)
-        }
-        let bullets = listed.isEmpty ? sentences.dropFirst().prefix(3).map { clip($0, 110) } : Array(listed.prefix(4))
-        return ["summary": summary, "bullets": bullets, "at": ProfileStore.stamp()]
+        let advice = #"\b(suggest|recommend|consider|should|next|try|you (can|could|may|might|need)|want to|let me know|\?$)"#
+        let suggestion = sentences.dropFirst().first { $0.range(of: advice, options: [.regularExpression, .caseInsensitive]) != nil }
+        return ["summary": summary, "bullets": suggestion.map { [clip($0, 120)] } ?? [], "at": ProfileStore.stamp()]
     }
 
     private static func clip(_ s: String, _ n: Int) -> String { s.count <= n ? s : String(s.prefix(n - 1)) + "…" }
