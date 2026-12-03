@@ -54,7 +54,9 @@ final class Dictation: NSObject {
         let monitor=BluetoothEarbuds()
         monitor.onToggle={ [weak self] in self?.toggleBluetoothEarbuds() }
         monitor.onDisconnect={ [weak self] in
-            if self?.trigger == .bluetoothEarbuds, self?.phase == .recording || self?.phase == .requesting {self?.cancel()}
+            // The tap can no longer stop it: keep what was said instead of discarding it.
+            guard let self, self.trigger == .bluetoothEarbuds else{return}
+            if self.phase == .recording {self.stop()} else if self.phase == .requesting {self.cancel()}
         }
         return monitor
     }()
@@ -173,6 +175,14 @@ final class Dictation: NSObject {
               let microphone = LocalMicrophoneCapture(uid: device.uid, receive: receive) else {
             fail("The selected microphone is unavailable. Choose another microphone in Settings.")
             return
+        }
+        // Mic gone mid-sentence (earbuds back in the case, a USB mic unplugged): transcribe what
+        // was heard so far. The next recording resolves the mic afresh, so Auto picks what's there.
+        microphone.onLost = { [weak self] in
+            guard let self, self.generation == id, self.phase == .recording else { return }
+            self.log.info("Microphone disconnected during dictation")
+            self.deliveryWarning = "\(device.name) disconnected, so recording stopped there."
+            self.stop()
         }
         localMicrophone = microphone
         log.info("Dictation recording from \(device.name, privacy: .public)")
@@ -425,9 +435,12 @@ final class Dictation: NSObject {
             deliveryWarning = "\(agent.name) isn't installed. Your text is ready to copy."
             finishInHub(id); showRecovery(text); completion(false); return
         }
+        // Already open: the message continues the chat on screen. Only a freshly launched app
+        // gets a new chat, so the message doesn't land in whatever chat it restored.
+        let newChat = agent.running(at: url) == nil
         bringForward(agent, url: url)
         // A freshly launched app needs a few seconds before its message box exists.
-        waitForAgent(agent, url: url, text: text, id: id, deadline: Date().addingTimeInterval(8),
+        waitForAgent(agent, url: url, text: text, id: id, newChat: newChat, deadline: Date().addingTimeInterval(8),
                      nudge: Date().addingTimeInterval(1), completion: completion)
     }
 
@@ -440,14 +453,12 @@ final class Dictation: NSObject {
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in }
     }
 
-    private func waitForAgent(_ agent: Agent, url: URL, text: String, id: UUID, deadline: Date, nudge: Date, completion: @escaping (Bool) -> Void) {
+    private func waitForAgent(_ agent: Agent, url: URL, text: String, id: UUID, newChat: Bool, deadline: Date, nudge: Date, completion: @escaping (Bool) -> Void) {
         guard phase == .delivering, deliveryID == id else { return }
         if let front = NSWorkspace.shared.frontmostApplication,
            front.bundleURL?.standardizedFileURL == url.standardizedFileURL,
            TextDelivery.capture() != nil {
-            // Every request gets its own empty chat; then let the new chat's message box take focus.
-            agent.openNewChat(pid: front.processIdentifier) { [weak self] opened in
-              if !opened { self?.log.info("\(agent.name, privacy: .public): new chat unavailable; using the open chat") }
+            let paste = { [weak self] in
               DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self, self.phase == .delivering, self.deliveryID == id else { return }
                 TextDelivery.insert(text, into: TextDelivery.capture(), submit: true) { [weak self] outcome in
@@ -458,6 +469,11 @@ final class Dictation: NSObject {
                     completion(outcome != .unavailable)
                 }
               }
+            }
+            guard newChat else { paste(); return }
+            agent.openNewChat(pid: front.processIdentifier) { [weak self] opened in
+                if !opened { self?.log.info("\(agent.name, privacy: .public): new chat unavailable; using the open chat") }
+                paste()
             }
             return
         }
@@ -470,7 +486,7 @@ final class Dictation: NSObject {
         var nextNudge = nudge
         if Date() >= nudge { bringForward(agent, url: url); nextNudge = Date().addingTimeInterval(1) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            self?.waitForAgent(agent, url: url, text: text, id: id, deadline: deadline, nudge: nextNudge, completion: completion)
+            self?.waitForAgent(agent, url: url, text: text, id: id, newChat: newChat, deadline: deadline, nudge: nextNudge, completion: completion)
         }
     }
 

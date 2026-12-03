@@ -23,6 +23,7 @@ final class MicrophoneTest: ObservableObject {
             let now = AudioLevelMeter.normalizedRMS(Double(sqrt(meanSquare)))
             DispatchQueue.main.async { guard let self, self.running else { return }; self.level = max(now, self.level * 0.85) }
         }), capture.start() else { problem = "The microphone couldn't start."; return }
+        capture.onLost = { [weak self] in self?.stop(); self?.problem = "\(chosen.name) disconnected. Test again to use what's connected now." }
         microphone = capture
         device = chosen
         running = true

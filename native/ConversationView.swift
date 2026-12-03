@@ -91,7 +91,7 @@ private struct DictationThread: View {
                                     .help(entry.date.formatted(date: .abbreviated, time: .shortened))
                                 // Sent to an assistant: its summary sits under the bubble, like Siri's answer.
                                 if let agent = entry.agent {
-                                    AgentReplyView(agent: agent, reply: entry.reply, sent: entry.date)
+                                    AgentReplyView(agent: agent, reply: entry.reply, sent: entry.date, expectsReply: entry.requestID != nil)
                                         .padding(.top, M.answerTop - M.bubbleTop - M.bubbleHeight)
                                         .padding(.bottom, 18)
                                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -127,6 +127,8 @@ private struct AgentReplyView: View {
     let agent: String
     let reply: TranscriptEntry.Reply?
     let sent: Date
+    /// False when the message went into an open chat that can't report back (ChatGPT's chat).
+    let expectsReply: Bool
     /// ChatGPT runs in the background (up to 10 minutes); Claude reports over MCP when it's done.
     private var patience: TimeInterval { agent == "ChatGPT" ? 11 * 60 : 5 * 60 }
 
@@ -164,6 +166,8 @@ private struct AgentReplyView: View {
                 Chip(text: agent)
                     .padding(.top, M.listToSourcesGap)
                     .offset(x: -2)
+            } else if !expectsReply {
+                Text("Sent to your open \(agent) chat").font(Fonts.chip).foregroundStyle(Palette.chipText)
             } else {
                 // Re-checked every 30 s so a request that never reports stops saying "working".
                 TimelineView(.periodic(from: .now, by: 30)) { context in

@@ -70,6 +70,13 @@ struct VoicePage: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             microphones = Microphones.devices()
         }
+        // Earbuds connected or put away while this page is open: keep the list and Auto's name current.
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in
+            microphones = Microphones.devices()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in
+            microphones = Microphones.devices()
+        }
         .sheet(isPresented: $languagesOpen) { LanguagesSheet(model: model) }
     }
 }

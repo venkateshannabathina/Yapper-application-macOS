@@ -33,12 +33,21 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let duration = self.recordingStart.map { Int((self.recordingEnd ?? Date()).timeIntervalSince($0) * 1000) } ?? 0
         // "ChatGPT, …" / "Claude, …" goes to that app; history keeps the message without the name.
         if let route = AgentRoute.parse(raw) {
+            // ChatGPT already open: the message goes into the chat on screen. That chat can't
+            // report back over MCP, so no summary is expected (no request id, no tag).
+            let live = route.agent == .chatGPT && route.agent.appURL.flatMap { route.agent.running(at: $0) } != nil
             // The tag lets the agent's report (via yapper-mcp) find this dictation again.
             let requestID=String(UUID().uuidString.prefix(4))
-            let result=model.recordTranscript(route.message,duration:duration,extra:["agent":route.agent.name,"requestID":requestID])
+            var extra=["agent":route.agent.name]
+            if !live { extra["requestID"]=requestID }
+            let result=model.recordTranscript(route.message,duration:duration,extra:extra)
             self.voice.rememberTranscript(result.text)
-            // ChatGPT's chat can't report back over MCP, so its requests run through ChatGPT's own
-            // Codex in the background and the answer comes back as the summary.
+            if live {
+                self.voice.send(result.text,to:route.agent,id:id){sent in if !sent {model.notify("Could not send to \(route.agent.name). Text is available for copying.")}}
+                return
+            }
+            // ChatGPT closed: run the request through ChatGPT's own Codex in the background and
+            // show its answer as the summary.
             if route.agent == .chatGPT, CodexRunner.executable != nil {
                 self.voice.finishInHub(id)
                 let folder=self.dataFolder.appendingPathComponent("agent-runs")
