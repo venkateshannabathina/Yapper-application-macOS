@@ -12,6 +12,7 @@ struct AppRootView: View {
 
 struct RootView: View {
     @Environment(Store.self) private var store
+    @EnvironmentObject private var model: FlowModel
     @State private var settings = YapperSettingsStore.shared
 
     var body: some View {
@@ -39,6 +40,20 @@ struct RootView: View {
             }
         }
         .ignoresSafeArea()
+        // Short status messages (FlowModel.notify): sending failures, copies, permission hints.
+        .overlay(alignment: .bottom) {
+            if !model.toast.isEmpty {
+                Text(model.toast)
+                    .font(Fonts.chip)
+                    .foregroundStyle(Palette.answerText)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Capsule().fill(Palette.chip))
+                    .padding(.bottom, 18)
+                    .transition(.opacity)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: model.toast)
         .frame(minWidth: 700, minHeight: 420)
     }
 

@@ -49,7 +49,6 @@ final class Dictation: NSObject {
     private var recoveryPanel: NSPanel?
     private let meter=AudioLevelMeter()
     private lazy var recordingBar=RecordingBar(meter:meter,primary:{[weak self] in self?.toggleHandsFree()},stop:{[weak self] in self?.stop()},cancel:{[weak self] in self?.cancel()})
-    private var previewWork:DispatchWorkItem?
     /// Ends an earbud-mic recording when the user stops talking (see `watchForSilence`).
     private var silenceWatch: Timer?
     private lazy var bluetoothEarbuds:BluetoothEarbuds={
@@ -104,7 +103,6 @@ final class Dictation: NSObject {
 
     private func begin(_ source: Trigger) {
         guard phase == .idle else { return }
-        previewWork?.cancel();previewWork=nil
         recoveryPanel?.orderOut(nil)
         recoveryText = ""
         deliveryWarning = ""
@@ -554,12 +552,6 @@ final class Dictation: NSObject {
         else {recordingBar.show(.message(message))}
     }
     /// An explicit visual preview. No microphone or speech-recognition request.
-    func previewBar(){
-        guard phase == .idle,showBar else{return}
-        previewWork?.cancel();recordingBar.suppress(false);recordingBar.show(.preview)
-        let work=DispatchWorkItem{[weak self] in guard let self,self.phase == .idle else{return};self.recordingBar.show(.resting)}
-        previewWork=work;DispatchQueue.main.asyncAfter(deadline:.now()+8,execute:work)
-    }
 }
 
 private final class RecordingPanel: NSPanel {

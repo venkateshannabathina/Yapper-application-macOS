@@ -79,23 +79,4 @@ struct ProfileStore {
         }
         return true
     }
-
-    func saveNote(id:String,title:String,body:String,createdAt:String,kind:String="typed") throws {
-        let p=try load(); let existing=(p["notes"] as? [[String:Any]] ?? []).first { $0["id"] as? String == id }
-        if existing == nil && title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { return }
-        if existing?["title"] as? String == title && existing?["body"] as? String == body { return }
-        try change { p in
-            var notes=p["notes"] as? [[String:Any]] ?? []
-            let i=notes.firstIndex { $0["id"] as? String == id }
-            var note=i.map { notes[$0] } ?? ["id":id,"createdAt":createdAt,"pinned":false]
-            var versions=note["versions"] as? [[String:Any]] ?? []
-            if versions.isEmpty, i != nil { versions.append(["title":note["title"] as? String ?? "","body":note["body"] as? String ?? "","at":note["updatedAt"] as? String ?? createdAt,"kind":"created"]) }
-            let stamp=Self.stamp()
-            if let last=versions.last, last["kind"] as? String == kind, kind != "restored", let at=last["at"] as? String, Date().timeIntervalSince(Self.date(at))<600 { versions.removeLast() }
-            versions.append(["title":title,"body":body,"at":stamp,"kind":versions.isEmpty ? "created":kind])
-            if versions.count>50 { versions=[versions[0]]+versions.suffix(49) }
-            note["title"]=title;note["body"]=body;note["updatedAt"]=stamp;note["versions"]=versions
-            if let i { notes[i]=note } else { notes.insert(note,at:0) };p["notes"]=notes
-        }
-    }
 }

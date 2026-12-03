@@ -1,9 +1,9 @@
 import Foundation
 import Observation
 
-/// Settings from the new design that Yapper's dictation doesn't use yet, persisted in
-/// UserDefaults. Everything Yapper already supports (shortcuts, earbuds, recording bar,
-/// microphone, languages, history) is read and written through FlowModel instead.
+/// Typed, observable access to the newer settings (hands-free sending, sounds, agents,
+/// read-aloud). They are saved in the profile's settings like every other setting: FlowModel
+/// owns the profile, and this store writes through it (see `attach`).
 @MainActor @Observable
 final class YapperSettingsStore {
     /// One store for the whole app, so the chat's speaker button and Settings stay in step.
@@ -62,21 +62,42 @@ final class YapperSettingsStore {
     var summaryStyle: SummaryStyle { didSet { save("summaryStyle", summaryStyle.rawValue) } }
     var readAloud: ReadAloud { didSet { save("readAloud", readAloud.rawValue) } }
 
-    // MARK: Init / persistence
-    private let defaults: UserDefaults
+    // MARK: Persistence (through FlowModel)
+    @ObservationIgnored private weak var model: FlowModel?
+    /// True while values are being loaded from the profile, so loading doesn't write them back.
+    @ObservationIgnored private var loading = false
+    private static let keys = ["autoSend", "sendKey", "silenceStop", "sounds", "connectedAgents", "summaryStyle", "readAloud"]
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        autoSend = defaults.object(forKey: "autoSend") as? Bool ?? true
-        sendKey = SendKey(rawValue: defaults.string(forKey: "sendKey") ?? "") ?? .returnKey
-        silenceStop = SilenceStop(rawValue: defaults.integer(forKey: "silenceStop")) ?? .off
-        sounds = defaults.object(forKey: "sounds") as? Bool ?? true
-        connectedAgents = Set(defaults.stringArray(forKey: "connectedAgents") ?? [])
-        summaryStyle = SummaryStyle(rawValue: defaults.string(forKey: "summaryStyle") ?? "") ?? .adhd
-        readAloud = ReadAloud(rawValue: defaults.string(forKey: "readAloud") ?? "") ?? .handsFreeOnly
+    private init() {
+        autoSend = true; sendKey = .returnKey; silenceStop = .off; sounds = true
+        connectedAgents = []; summaryStyle = .adhd; readAloud = .handsFreeOnly
     }
 
-    private func save(_ key: String, _ value: Any) { defaults.set(value, forKey: key) }
+    /// Connects the store to the profile. Values saved by earlier versions in UserDefaults are
+    /// copied into the profile once (only keys the profile doesn't have yet), then removed.
+    func attach(_ model: FlowModel, legacy: UserDefaults = .standard) {
+        self.model = model
+        let carried = Self.keys.compactMap { key in model.settings[key] == nil ? legacy.object(forKey: key).map { (key, $0) } : nil }
+        if !carried.isEmpty, model.change({ p in
+            var s = p["settings"] as? [String: Any] ?? [:]
+            for (key, value) in carried { s[key] = value }
+            p["settings"] = s
+        }) { Self.keys.forEach(legacy.removeObject) }
+        let s = model.settings
+        loading = true; defer { loading = false }
+        autoSend = s["autoSend"] as? Bool ?? true
+        sendKey = SendKey(rawValue: s["sendKey"] as? String ?? "") ?? .returnKey
+        silenceStop = SilenceStop(rawValue: s["silenceStop"] as? Int ?? 0) ?? .off
+        sounds = s["sounds"] as? Bool ?? true
+        connectedAgents = Set(s["connectedAgents"] as? [String] ?? [])
+        summaryStyle = SummaryStyle(rawValue: s["summaryStyle"] as? String ?? "") ?? .adhd
+        readAloud = ReadAloud(rawValue: s["readAloud"] as? String ?? "") ?? .handsFreeOnly
+    }
+
+    private func save(_ key: String, _ value: Any) {
+        guard !loading, let model else { return }
+        model.setSetting(key, value)
+    }
 
     func isConnected(_ agent: Agent) -> Bool { connectedAgents.contains(agent.rawValue) }
 

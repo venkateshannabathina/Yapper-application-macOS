@@ -14,15 +14,14 @@ import Foundation
         }
         let initial=try store.load();assert((initial["history"] as? [[String:Any]])?.count==1)
         let result=try store.transcript("hello yap per.",duration:1000);assert(result.text=="hello Yapper." && result.saved)
-        try store.saveNote(id:"old-note",title:"Existing note",body:"Updated body",createdAt:"2026-11-23T10:00:00.123Z")
+        // Yapper no longer edits notes, but notes saved by earlier versions must survive every write.
         let loaded=try store.load();let note=(loaded["notes"] as! [[String:Any]])[0]
-        assert(note["pinned"] as? Bool==true && note["legacyNote"] as? String=="keep me")
-        assert(note["body"] as? String=="Updated body" && (note["versions"] as? [[String:Any]])?.count==2)
+        assert(note["pinned"] as? Bool==true && note["legacyNote"] as? String=="keep me" && note["body"] as? String=="Old body")
         assert(loaded["legacyField"] as? String=="keep me" && (loaded["history"] as? [[String:Any]])?.count==2)
         try store.change{p in var settings=p["settings"] as! [String:Any];settings["saveHistory"]=false;p["settings"]=settings}
         let withheld=try store.transcript("Do not save",duration:0);assert(!withheld.saved)
         let final=try store.load();assert((final["history"] as? [[String:Any]])?.count==2)
         assert(ProfileStore.date("2026-11-23T10:00:00.123Z") != .distantPast)
-        print("PASS native profile: existing history, notes, legacy fields, formatting, versions, and private dictation preserved.")
+        print("PASS native profile: existing history, untouched notes, legacy fields, formatting, and private dictation preserved.")
     }
 }

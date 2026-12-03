@@ -8,8 +8,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var model: FlowModel!
     var status: NSStatusItem?
     var wasActiveAtRelease = false
-    var pageAtRelease: FlowPage?
-    var noteAtRelease: FlowModel.NoteTarget?
     var recordingStart: Date?
     var recordingEnd: Date?
     var check = CommandLine.arguments.contains("--check")
@@ -22,8 +20,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let self, let model=self.model else { return }
         if state == "processing" {
             self.wasActiveAtRelease = NSApp.isActive
-            self.pageAtRelease = self.wasActiveAtRelease ? model.page : nil
-            self.noteAtRelease = self.wasActiveAtRelease ? model.captureNoteTarget() : nil
             self.recordingEnd = Date()
         }
         if state == "recording" && self.recordingStart == nil { self.recordingStart = Date(); self.recordingEnd = nil }
@@ -92,15 +88,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return
         }
-        // Native views and the speech engine share one model. No JS bridge.
-        if self.wasActiveAtRelease && NSApp.isActive {
-            if self.pageAtRelease == .scratchpad && model.insertIntoNote(result.text,target:self.noteAtRelease) {
-                self.voice.finishInHub(id);return
-            }
-            if self.pageAtRelease == .dictate && model.page == .dictate && result.saved {
-                self.voice.finishInHub(id);return
-            }
-        }
+        // Dictated while Yapper itself was in front: it shows in the thread instead of being pasted.
+        if self.wasActiveAtRelease && NSApp.isActive && result.saved { self.voice.finishInHub(id);return }
         self.voice.insert(result.text,id:id){inserted,_ in if !inserted {model.notify("Could not insert. Text is available for copying.")}}
     })
 
@@ -114,27 +103,18 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let disk=DiskState(folder:env["YAPPER_DATA_DIR"].map{URL(fileURLWithPath:$0)} ?? support)
         model=FlowModel(store:ProfileStore(disk:disk))
         dataFolder=disk.folder
+        // The newer settings live in the profile too; test profiles never read the user's defaults.
+        MainActor.assumeIsolated { YapperSettingsStore.shared.attach(model, legacy: env["YAPPER_DATA_DIR"] == nil ? .standard : UserDefaults(suiteName: "studio.yapper.test") ?? .standard) }
         if let latest=model.history.first {voice.rememberTranscript(latest.text)}
         if check {
             guard model.profileError==nil else{print("FAIL native profile");exit(1)}
-            if model.history.contains(where:{$0.text=="Hello from Yapper."}){
-                print(model.notes.contains(where:{$0.title=="Test note"}) ? "PASS native restart: history and note preserved":"FAIL note persistence")
-                exit(model.notes.contains(where:{$0.title=="Test note"}) ? 0:1)
-            }
-            model.go(.scratchpad);model.setTitle("Test note");model.setBody("A native note.")
+            // Run twice against one test profile: the first run saves, the second checks it survived.
+            if model.history.contains(where:{$0.text=="Hello from Yapper."}){print("PASS native restart: history preserved");exit(0)}
             let result=model.recordTranscript("Hello from Yapper.",duration:1000)
-            print(result.saved && model.notes.contains(where:{$0.title=="Test note"}) ? "PASS native store and note model":"FAIL native storage")
-            exit(result.saved && model.notes.contains(where:{$0.title=="Test note"}) ? 0:1)
+            print(result.saved && model.history.first?.text=="Hello from Yapper." ? "PASS native store":"FAIL native storage")
+            exit(result.saved ? 0:1)
         }
         model.onConfig = { [weak self] in self?.syncVoice() }
-        model.onRecord = { [weak self] in
-            guard let self else{return}
-            if self.model.page == .scratchpad, !self.model.noteList, let editor=self.model.editor {editor.window?.makeFirstResponder(editor)}
-            if self.model.recording {self.voice.stop()} else if !self.model.waiting {self.voice.start()}
-        }
-        model.onCancel={ [weak self] in self?.voice.cancel() }
-        model.onTestInsertion={ [weak self] in self?.voice.testInsertion();self?.model.notify("Focus an empty text field now") }
-        model.onPreviewBar={ [weak self] in self?.voice.previewBar();self?.model.notify("Bar preview · no microphone") }
         model.onShortcutSuspend={ [weak self] in self?.voice.suspendShortcuts() }
         model.onShortcutApply={ [weak self] config in self?.voice.installShortcuts(config) }
         model.onShortcutRestore={ [weak self] config in self?.voice.installShortcuts(config,allowPartial:true) }
@@ -197,13 +177,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     @objc func showHome() {window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
-    @objc func showSettings() {showHome();model.go(.settings)}
+    @objc func showSettings() {showHome();MainActor.assumeIsolated { Store.shared.showingSettings = true }}
     @objc func showOnboarding() {showHome();model.beginOnboarding()}
     @objc func showPermissions() {showHome();model.beginOnboarding(at:.permissions)}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {showHome();return true}
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
     func applicationDidBecomeActive(_ notification:Notification) {if ready && !check{model.refreshPermissions();syncVoice()}}
-    func applicationWillTerminate(_ notification:Notification) {TextDelivery.restorePendingClipboard();if ready{_ = model.saveDraft()}}
+    func applicationWillTerminate(_ notification:Notification) {TextDelivery.restorePendingClipboard()}
     @objc func copyLastTranscript() {voice.copyLastTranscript()}
     @objc func testInsertion() {voice.testInsertion();model.notify("Focus an empty text field now")}
     func menus() {
