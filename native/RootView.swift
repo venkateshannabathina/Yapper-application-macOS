@@ -5,7 +5,10 @@ import SwiftUI
 struct AppRootView: View {
     @ObservedObject var model: FlowModel
     var body: some View {
-        if model.onboardingOpen { OnboardingView(model: model).preferredColorScheme(.light) }
+        // Light colours for onboarding's SwiftUI content only. Host owns the window's appearance:
+        // `.preferredColorScheme` would also set it, and on closing restore the light window
+        // after Host had switched it to dark, leaving the toolbar blur and glass buttons light.
+        if model.onboardingOpen { OnboardingView(model: model).environment(\.colorScheme, .light) }
         else { RootView().environment(Store.shared).environmentObject(model) }
     }
 }
@@ -160,6 +163,7 @@ struct VisualEffect: NSViewRepresentable {
 struct TopEdgeBlur: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = PassthroughEffectView()
+        v.appearance = NSAppearance(named: .darkAqua)   // the main window is always dark
         v.material = .headerView
         v.blendingMode = .withinWindow
         v.state = .active

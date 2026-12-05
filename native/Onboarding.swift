@@ -39,24 +39,11 @@ private struct OnboardingSky:NSViewRepresentable {
     func updateNSView(_ view:PlayerView,context:Context) {}
 }
 
-/// Light-blue glass pill: soft vertical gradient, bright rim and a top highlight.
-private struct GlassPillButtonStyle:ButtonStyle {
-    func makeBody(configuration:Configuration)->some View {
-        configuration.label
-            .font(.system(size:15,weight:.medium))
-            .foregroundStyle(Color(red:0.11,green:0.15,blue:0.22))
-            .padding(.horizontal,20).frame(height:42)
-            .background {
-                Capsule()
-                    .fill(LinearGradient(colors:[Color(red:0.92,green:0.96,blue:1.0),Color(red:0.71,green:0.83,blue:0.96)],startPoint:.top,endPoint:.bottom))
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.95),lineWidth:1.5))
-                    .overlay(Capsule().inset(by:2.5).stroke(LinearGradient(colors:[.white.opacity(0.9),.white.opacity(0)],startPoint:.top,endPoint:.center),lineWidth:1))
-                    .shadow(color:Color(red:0.2,green:0.36,blue:0.58).opacity(0.22),radius:9,y:3)
-            }
-            .contentShape(Capsule())
-            .scaleEffect(configuration.isPressed ? 0.97:1)
-            .brightness(configuration.isPressed ? -0.04:0)
-            .animation(.easeOut(duration:0.12),value:configuration.isPressed)
+private extension View {
+    /// The system's own pill button: Liquid Glass on macOS 26+, a bordered capsule before.
+    @ViewBuilder func nativePill()->some View {
+        if #available(macOS 26.0, *) {self.buttonStyle(.glass).buttonBorderShape(.capsule)}
+        else {self.buttonStyle(.bordered).buttonBorderShape(.capsule)}
     }
 }
 
@@ -76,12 +63,19 @@ private final class OnboardingPermissions:ObservableObject {
 struct OnboardingView:View {
     @ObservedObject var model:FlowModel
     @StateObject private var permissions=OnboardingPermissions()
+    @ObservedObject private var account=Account.shared
     private var busy:Bool {model.recording || model.waiting}
     private var allGranted:Bool {permissions.microphone && permissions.speech && model.accessibility && model.inputMonitoring}
     private var grantedCount:Int {[permissions.microphone,permissions.speech,model.accessibility,model.inputMonitoring].filter{$0}.count}
     var body:some View {
         ZStack {
-            onboardingBlue.ignoresSafeArea()
+            // One sky behind both pages, so the video keeps playing between steps.
+            GeometryReader { g in
+                ZStack(alignment:.bottom) {
+                    OnboardingSky()
+                    softEdge(height:g.size.height*0.38)
+                }
+            }.ignoresSafeArea()
             if model.onboardingStep == .welcome { welcome }
             else {
                 GeometryReader { geometry in
@@ -97,6 +91,12 @@ struct OnboardingView:View {
         .animation(.easeInOut(duration:0.2),value:model.onboardingStep)
         .onAppear {permissions.refresh(model)}
         .onChange(of:model.onboardingStep) {_,_ in permissions.refresh(model)}
+        // The drag tile has done its job once its list includes Yapper.
+        .onChange(of:model.accessibility) {_,granted in if granted && PermissionDragHelper.shared.list == .accessibility {PermissionDragHelper.shared.close()}}
+        .onChange(of:model.inputMonitoring) {_,granted in if granted && PermissionDragHelper.shared.list == .inputMonitoring {PermissionDragHelper.shared.close()}}
+        .onDisappear {PermissionDragHelper.shared.close()}
+        // Back from the browser and signed in: on to permissions.
+        .onChange(of:account.signedIn) {_,signedIn in if signedIn && model.onboardingStep == .welcome {model.moveOnboarding(to:.permissions)}}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) {_ in permissions.refresh(model)}
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()) {_ in
             if model.onboardingStep == .permissions {permissions.refresh(model)}
@@ -111,11 +111,12 @@ struct OnboardingView:View {
         GeometryReader { g in
             let w=g.size.width,h=g.size.height
             // The art group keeps the supplied composition, laid out in a 375×359 unit box.
-            let unit=min(h*0.70/359,w*0.90/375)
-            let left=(w-375*unit)/2-w*0.02,top=h*0.04
+            // Under the lettering, `below` points are kept for the sign-in button and terms.
+            let below:CGFloat=136,top=h*0.03
+            let unit=min((h-top-below)/359,w*0.90/375)
+            let left=(w-375*unit)/2-w*0.02
+            let wordmarkCenterX=left+235*unit,wordmarkBottom=top+359*unit
             ZStack(alignment:.topLeading) {
-                OnboardingSky()
-                softEdge(height:h*0.32).frame(maxHeight:.infinity,alignment:.bottom)
                 if let art=asset("OnboardingArt","png") {
                     Image(nsImage:art).resizable().frame(width:300*unit,height:321*unit)
                         .position(x:left+150*unit,y:top+160.5*unit)
@@ -129,16 +130,45 @@ struct OnboardingView:View {
                     Text("Yapper").font(.system(size:66*unit,weight:.heavy)).position(x:left+235*unit,y:top+318*unit)
                 }
             }
-            .overlay(alignment:.bottomTrailing) {
-                Button {model.moveOnboarding(to:.permissions)} label: {
-                    HStack(spacing:8) {
-                        Image(systemName:"globe").font(.system(size:14,weight:.semibold))
-                        Text("login via browser")
-                    }
-                }.buttonStyle(GlassPillButtonStyle()).padding(.trailing,28).padding(.bottom,26)
+            .overlay(alignment:.top) {
+                signIn.padding(.top,wordmarkBottom+14).offset(x:wordmarkCenterX-w/2)
             }
             .frame(width:w,height:h).clipped()
         }.ignoresSafeArea()
+    }
+    /// Centred under the lettering: the native pill button, then the terms in two serif lines.
+    private var signIn:some View {
+        VStack(spacing:14) {
+            Button(action:login) {
+                Label {Text(loginLabel)} icon: {
+                    if account.phase == .waitingForBrowser || account.phase == .signingIn {ProgressView().controlSize(.small)}
+                    else {Image(systemName:"globe")}
+                }
+            }.nativePill().controlSize(.extraLarge)
+                .foregroundStyle(Color.primary)   // system label colour; `.primary` would inherit the page's white
+                .disabled(account.phase == .signingIn)
+            if case .failed(let message)=account.phase {
+                Text(message).font(.system(size:10.5,design:.serif)).foregroundStyle(Color(red:0.7,green:0.14,blue:0.12))
+                    .multilineTextAlignment(.center).frame(width:240).fixedSize(horizontal:false,vertical:true)
+            }
+            VStack(spacing:1) {
+                Text("by signing up u agree to our").foregroundStyle(Color(white:0.52))
+                Text("Terms of service and Privacy Policy.").foregroundStyle(onboardingInk)
+            }.font(.system(size:10.5,design:.serif)).multilineTextAlignment(.center)
+                .accessibilityElement(children:.combine)
+        }.fixedSize()
+    }
+    private var loginLabel:String {
+        switch account.phase {
+        case .waitingForBrowser: return "waiting for browser…"
+        case .signingIn: return "signing in…"
+        default: return account.user.map {"continue as \($0.name ?? $0.email ?? "you")"} ?? "login via browser"
+        }
+    }
+    /// Opens the website's sign-in in the browser (clicking again starts a fresh one). Builds
+    /// without the website's sign-in details yet (WEBSITE_LOGIN.md) go straight on.
+    private func login() {
+        if account.signedIn || !account.configured {model.moveOnboarding(to:.permissions)} else {account.signIn()}
     }
     /// Progressive blur that thickens toward the bottom, under a fade to the page colour.
     private func softEdge(height:CGFloat)->some View {
@@ -174,7 +204,7 @@ struct OnboardingView:View {
             Text(eyebrow.uppercased()).font(.system(size:10,weight:.semibold)).tracking(1.6).foregroundStyle(.white.opacity(0.78))
             Text(heading).font(.system(size:compact ? 29:36,weight:.bold,design:.default)).tracking(-1.3).fixedSize(horizontal:false,vertical:true)
             Text(subtitle).font(.system(size:compact ? 12:14)).foregroundStyle(.white.opacity(0.9)).fixedSize(horizontal:false,vertical:true)
-        }
+        }.shadow(color:.black.opacity(0.2),radius:10,y:1)   // stays legible over passing clouds
     }
     private func permissionsPage(compact:Bool)->some View {
         Group {
@@ -192,10 +222,11 @@ struct OnboardingView:View {
                     } else {openPrivacy("Privacy_SpeechRecognition")}
                 }
                 divider
-                permissionRow("Accessibility",detail:"Insert at your cursor",symbol:"cursorarrow.rays",granted:model.accessibility,compact:compact) {model.requestAccessibility();openPrivacy("Privacy_Accessibility")}
+                permissionRow("Accessibility",detail:"Insert at your cursor",symbol:"cursorarrow.rays",granted:model.accessibility,compact:compact) {model.requestAccessibility();PermissionDragHelper.shared.open(.accessibility)}
                 divider
-                permissionRow("Input Monitoring",detail:"Use your global shortcut",symbol:"keyboard",granted:model.inputMonitoring,compact:compact) {model.requestInputMonitoring();openPrivacy("Privacy_ListenEvent")}
+                permissionRow("Input Monitoring",detail:"Use your global shortcut",symbol:"keyboard",granted:model.inputMonitoring,compact:compact) {model.requestInputMonitoring();PermissionDragHelper.shared.open(.inputMonitoring)}
             }.padding(.horizontal,compact ? 12:16).background(.white,in:RoundedRectangle(cornerRadius:18))
+                .shadow(color:Color(red:0.1,green:0.2,blue:0.4).opacity(0.12),radius:16,y:6)
             Spacer(minLength:0)
             VStack(spacing:10) {
                 HStack(spacing:5){
@@ -206,9 +237,9 @@ struct OnboardingView:View {
                         Button {permissions.copiedPath=false;permissions.showHelp=true} label: {Label("Need help?",systemImage:"questionmark.circle").font(.system(size:11,weight:.semibold))}
                             .buttonStyle(.plain).accessibilityLabel("Can’t find Yapper in System Settings?")
                     }
-                }.font(.system(size:12,weight:.medium)).foregroundStyle(.white.opacity(0.94))
+                }.font(.system(size:12,weight:.medium)).foregroundStyle(onboardingInk.opacity(0.78))   // sits on the pale fade
                 primary("Continue",enabled:allGranted && !busy) {permissions.refresh(model);model.finishOnboarding()}
-            }
+            }.frame(maxWidth:.infinity)   // keep Continue centred when "Need help?" is hidden
         }
     }
     private var divider:some View {Rectangle().fill(onboardingInk.opacity(0.07)).frame(height:1)}
@@ -222,7 +253,9 @@ struct OnboardingView:View {
         }.foregroundStyle(onboardingInk).padding(.vertical,compact ? 7:12)
     }
     private func primary(_ label:String,enabled:Bool,action:@escaping()->Void)->some View {
-        Button(action:action) {Text(label).font(.system(size:14,weight:.semibold)).foregroundStyle(onboardingInk).frame(maxWidth:.infinity).frame(height:42).background(.white.opacity(enabled ? 1:0.48),in:Capsule())}.buttonStyle(.plain).disabled(!enabled)
+        // Same native pill as "login via browser".
+        Button(action:action) {Text(label).frame(minWidth:140)}
+            .nativePill().controlSize(.extraLarge).foregroundStyle(Color.primary).disabled(!enabled)
     }
     private var permissionHelp:some View {
         VStack(alignment:.leading,spacing:14) {
@@ -234,14 +267,14 @@ struct OnboardingView:View {
             Text("macOS requires your approval for typing and global shortcuts. Add Yapper once in each permission list.").font(.system(size:12)).foregroundStyle(.secondary)
             VStack(alignment:.leading,spacing:10) {
                 helpStep("1","Open System Settings → Privacy & Security. Choose Accessibility (Device Control and Data Access) or Input Monitoring.")
-                helpStep("2","Click + if Yapper is not listed. Choose Yapper.app, then turn its switch on.")
+                helpStep("2","If Yapper is not listed, drag it in from the floating Yapper tile (or click + and choose Yapper.app), then turn its switch on.")
                 helpStep("3","Return to Yapper. If macOS requests a restart, quit and reopen the same app.")
             }.padding(12).background(Color(nsColor:NSColor(white:0.95,alpha:1)),in:RoundedRectangle(cornerRadius:12))
             HStack(spacing:8) {
                 Button {NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])} label:{Label("Show in Finder",systemImage:"folder")}.buttonStyle(.borderedProminent)
                 Button {NSPasteboard.general.clearContents();NSPasteboard.general.setString(Bundle.main.bundleURL.path,forType:.string);permissions.copiedPath=true} label:{Text(permissions.copiedPath ? "Copied!":"Copy app path")}.buttonStyle(.bordered)
             }.controlSize(.small)
-            HStack {Button("Accessibility") {openPrivacy("Privacy_Accessibility")};Button("Input Monitoring") {openPrivacy("Privacy_ListenEvent")};Spacer()}.controlSize(.small)
+            HStack {Button("Accessibility") {PermissionDragHelper.shared.open(.accessibility)};Button("Input Monitoring") {PermissionDragHelper.shared.open(.inputMonitoring)};Spacer()}.controlSize(.small)
         }.padding(22).frame(width:344).foregroundStyle(onboardingInk).background(.white)
     }
     private func helpStep(_ number:String,_ text:String)->some View {

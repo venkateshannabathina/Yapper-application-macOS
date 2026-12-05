@@ -186,6 +186,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
     func applicationDidBecomeActive(_ notification:Notification) {if ready && !check{model.refreshPermissions();syncVoice()}}
     func applicationWillTerminate(_ notification:Notification) {TextDelivery.restorePendingClipboard()}
+    /// yapper://auth/callback from the browser after "login via browser".
+    func application(_ application:NSApplication,open urls:[URL]) {
+        MainActor.assumeIsolated { for url in urls where Account.shared.handle(url) {showHome()} }
+    }
+    @MainActor @objc func signOut() {Account.shared.signOut()}
     @objc func copyLastTranscript() {voice.copyLastTranscript()}
     @objc func testInsertion() {voice.testInsertion();model.notify("Focus an empty text field now")}
     func menus() {
@@ -195,6 +200,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         app.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",").target=self
         app.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         app.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
+        app.addItem(withTitle:"Sign Out",action:#selector(signOut),keyEquivalent:"").target=self
         app.addItem(withTitle:"Copy last transcript",action:#selector(copyLastTranscript),keyEquivalent:"").target=self
         app.addItem(withTitle:"Test insertion…",action:#selector(testInsertion),keyEquivalent:"").target=self
         app.addItem(.separator());app.addItem(withTitle:"Quit Yapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
@@ -216,5 +222,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(withTitle:"Test insertion…",action:#selector(testInsertion),keyEquivalent:"").target=self
         menu.addItem(.separator());menu.addItem(withTitle:"Quit Yapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         tray.menu=menu;status=tray
+    }
+}
+
+extension Host: NSMenuItemValidation {
+    /// "Sign Out" only while someone is signed in.
+    func validateMenuItem(_ item:NSMenuItem)->Bool {
+        item.action != #selector(signOut) || MainActor.assumeIsolated {Account.shared.signedIn}
     }
 }

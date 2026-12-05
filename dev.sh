@@ -7,6 +7,7 @@
 #   ./dev.sh check   Two-process persistence check against an isolated profile
 #   ./dev.sh logs    Stream the running app's log (subsystem studio.yapper.local)
 #   ./dev.sh build   Build build/Yapper.app only
+#   ./dev.sh fake-site  Point "login via browser" at a test sign-in site on this Mac until Ctrl-C
 #
 # Environment overrides: YAPPER_SIGN_IDENTITY, SDKROOT (see below).
 set -euo pipefail
@@ -36,6 +37,7 @@ target="$(uname -m)-apple-macosx14.0"
 
 # --- Unit tests: "<test file in tests/>|<app sources it needs>" ---------------
 TESTS=(
+    "account-check|native/AccountProtocol.swift"
     "audio-level|native/AudioLevelMeter.swift"
     "bluetooth-earbuds-check|native/BluetoothEarbuds.swift native/Microphones.swift"
     "long-dictation-check|native/SpeechSegments.swift"
@@ -105,6 +107,29 @@ persistence_check() {
     return $status
 }
 
+# --- Sign-in test site ----------------------------------------------------------
+# tests/fake-login-site.py stands in for the website (WEBSITE_LOGIN.md). While it runs,
+# the dev build's sign-in settings point at it; stopping it puts them back.
+AUTH_KEYS=(YapperAuthAuthorizeURL YapperAuthTokenURL YapperAuthUserInfoURL YapperAuthClientID)
+fake_site_stop() {
+    if [ -n "${FAKE_SITE_PID:-}" ]; then kill "$FAKE_SITE_PID" 2>/dev/null || true; fi
+    local key; for key in "${AUTH_KEYS[@]}"; do defaults delete studio.yapper.local "$key" 2>/dev/null || true; done
+    say "Fake site stopped; sign-in uses the settings in Info.plist again"
+}
+fake_site() {
+    local base=http://localhost:8787
+    defaults write studio.yapper.local YapperAuthAuthorizeURL "$base/oauth/authorize"
+    defaults write studio.yapper.local YapperAuthTokenURL "$base/oauth/token"
+    defaults write studio.yapper.local YapperAuthUserInfoURL "$base/oauth/userinfo"
+    defaults write studio.yapper.local YapperAuthClientID yapper-desktop-dev
+    trap fake_site_stop EXIT
+    trap 'exit 0' INT TERM
+    say "In Yapper: Run onboarding… → login via browser (Ctrl-C here to stop)"
+    /usr/bin/python3 -I tests/fake-login-site.py 8787 &
+    FAKE_SITE_PID=$!
+    wait "$FAKE_SITE_PID"
+}
+
 fingerprint() { find native mcp build.sh -type f -print0 | xargs -0 stat -f '%m %z %N' | md5; }
 
 watch() {
@@ -134,5 +159,6 @@ case "${1:-watch}" in
     check) persistence_check ;;
     logs) exec log stream --style compact --level info --predicate 'subsystem == "studio.yapper.local"' ;;
     watch) watch ;;
+    fake-site) fake_site ;;
     *) sed -n '2,12p' "$0"; exit 2 ;;
 esac
