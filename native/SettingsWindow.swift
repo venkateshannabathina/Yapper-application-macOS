@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case modes, voice, agents, privacy
+    case modes, voice, agents, privacy, account
     var id: Self { self }
     var title: String {
         switch self {
@@ -9,6 +9,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .voice: "Voice"
         case .agents: "Agents"
         case .privacy: "Privacy"
+        case .account: "Account"
         }
     }
     var symbol: String {
@@ -17,20 +18,20 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .voice: "mic.fill"
         case .agents: "sparkles"
         case .privacy: "lock.fill"
+        case .account: "person.crop.circle"
         }
     }
 }
 
 struct SettingsWindow: View {
-    @State private var tab: SettingsTab = .modes
-    var onSignOut: () -> Void = {}
+    @Bindable private var store = Store.shared
     /// When shown inside the Siri window, the back button occupies the top-left, so the sidebar
     /// drops its wordmark and imposes no window min-size.
     var embedded = false
 
     var body: some View {
         HStack(spacing: 0) {
-            Sidebar(tab: $tab, embedded: embedded, onSignOut: onSignOut)
+            Sidebar(tab: $store.settingsTab, embedded: embedded)
                 .frame(width: 212)
                 .background(Ink.sidebar)
                 // Trailing hairline, like the Siri window's sidebar edge.
@@ -40,11 +41,12 @@ struct SettingsWindow: View {
                         .frame(width: 1 / (NSScreen.main?.backingScaleFactor ?? 2))
                 }
             Group {
-                switch tab {
+                switch store.settingsTab {
                 case .modes: ModesPage()
                 case .voice: VoicePage()
                 case .agents: AgentsPage()
                 case .privacy: PrivacyPage()
+                case .account: AccountPage()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -60,7 +62,6 @@ struct SettingsWindow: View {
 private struct Sidebar: View {
     @Binding var tab: SettingsTab
     var embedded = false
-    let onSignOut: () -> Void
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -95,18 +96,11 @@ private struct Sidebar: View {
             Spacer(minLength: 20)
 
             Divider().overlay(Ink.line).padding(.horizontal, 10)
-            HStack {
-                Text("Yapper \(version)")
-                    .font(Type.ui(12))
-                    .foregroundStyle(Ink.muted)
-                Spacer()
-                Button("Sign Out", action: onSignOut)
-                    .buttonStyle(.plain)
-                    .font(Type.ui(12, .medium))
-                    .foregroundStyle(Ink.muted)
-                    .linkPointer()
-            }
-            .padding(.horizontal, 14)
+            // Signing out lives on the Account page, behind a confirmation.
+            Text("Yapper \(version)")
+                .font(Type.ui(12))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 14)
             .padding(.vertical, 14)
         }
         .padding(.horizontal, 10)
@@ -143,12 +137,5 @@ private struct SidebarItem: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-private extension View {
-    /// Link cursor on macOS 15+; no-op on Yapper's macOS 14 minimum.
-    @ViewBuilder func linkPointer() -> some View {
-        if #available(macOS 15.0, *) { self.pointerStyle(.link) } else { self }
     }
 }

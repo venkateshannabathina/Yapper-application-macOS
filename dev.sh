@@ -38,6 +38,7 @@ target="$(uname -m)-apple-macosx14.0"
 # --- Unit tests: "<test file in tests/>|<app sources it needs>" ---------------
 TESTS=(
     "account-check|native/AccountProtocol.swift"
+    "app-flow-check|native/AppFlow.swift"
     "audio-level|native/AudioLevelMeter.swift"
     "bluetooth-earbuds-check|native/BluetoothEarbuds.swift native/Microphones.swift"
     "long-dictation-check|native/SpeechSegments.swift"
@@ -62,8 +63,13 @@ relaunch() {
         for _ in $(seq 50); do pgrep -x Yapper >/dev/null || break; sleep 0.1; done
         pkill -9 -x Yapper 2>/dev/null || true
     fi
-    open "$app"
-    say "Launched $app"
+    # Right after a quit, Launch Services can refuse with error -600 for a moment: retry.
+    local try
+    for try in 1 2 3 4 5; do
+        if open "$app" 2>/dev/null; then say "Launched $app"; return 0; fi
+        sleep 0.5
+    done
+    say "Couldn't launch $app (still watching; save again or run ./dev.sh run)"
 }
 
 run_tests() {

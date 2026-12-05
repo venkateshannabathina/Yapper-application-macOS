@@ -14,8 +14,9 @@ apps such as Slack or Figma sign in. The app side is done (`native/Account.swift
    asks to open Yapper, and macOS hands the link to the app.
 4. The app checks `state`, then POSTs the `code` and its PKCE `code_verifier` to the **token**
    endpoint. It gets an access token and a refresh token back.
-5. The app asks **userinfo** who signed in, saves the session in the macOS Keychain and moves
-   on to permissions. "Yapper → Sign Out" removes it.
+5. The app asks **userinfo** who signed in, saves the session in the macOS Keychain and goes
+   on to permissions the first time, or straight to the main window after that. Settings →
+   Account → Sign Out (or Yapper → Sign Out) removes it and returns to the sign-in page.
 
 ## What the website must provide
 
@@ -67,8 +68,8 @@ YapperAuthUserInfoURL    https://…/oauth/userinfo
 YapperAuthClientID       <client id>
 ```
 
-HTTPS only (plain `http` is accepted for `localhost`). While the keys are empty, onboarding
-skips sign-in.
+HTTPS only (plain `http` is accepted for `localhost`). While the keys are empty, the app
+skips sign-in (rules in `native/AppFlow.swift`).
 
 To call the website's API as the signed-in person, use `try await Account.shared.accessToken()`
 and send it as `Authorization: Bearer …`. It refreshes the token when it has run out.
@@ -80,5 +81,5 @@ and send it as `Authorization: Bearer …`. It refreshes the token when it has r
 ```
 
 This runs `tests/fake-login-site.py` on `http://localhost:8787` with one test account and
-points the dev build at it until you press Ctrl-C. Then use Yapper → Run onboarding… → login via
-browser, and press Continue on the page.
+points the dev build at it until you press Ctrl-C. Then sign out (Settings → Account), choose
+login via browser, and press Continue on the page.

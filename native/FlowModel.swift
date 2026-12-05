@@ -4,7 +4,6 @@ import ApplicationServices
 import AVFoundation
 import Speech
 
-enum OnboardingStep: String { case welcome, permissions }
 struct TranscriptEntry: Identifiable {
     /// What an agent (Claude, Codex) reported back through yapper-mcp.
     struct Reply { let summary: String; let bullets: [String]; var failed = false }
@@ -69,11 +68,13 @@ final class FlowModel: ObservableObject {
     @Published var speechMessage=""
     @Published var accessibility=false
     @Published var inputMonitoring=false
+    @Published var microphone=false
+    @Published var speech=false
     @Published var toast=""
     @Published var profileError:String? = nil
     @Published var shortcutEditorOpen=false
-    @Published var onboardingOpen=false
-    @Published var onboardingStep:OnboardingStep = .welcome
+    /// What the window shows; change it only through `updateFlow` (rules in AppFlow.swift).
+    @Published private(set) var flow=AppFlow()
     @Published var shortcutDraft=ShortcutConfiguration.defaults
     @Published var shortcutError=""
     @Published var shortcutStatus=""
@@ -106,30 +107,43 @@ final class FlowModel: ObservableObject {
     var contextWords:[String]{(profile["dictionary"] as? [[String:Any]] ?? []).compactMap{$0["word"] as? String}+(profile["snippets"] as? [[String:Any]] ?? []).compactMap{$0["trigger"] as? String}}
     var waiting:Bool{["requesting","processing"].contains(speechState)}
     var recording:Bool{speechState=="recording"}
-    var permissionsReady:Bool {
-        AVCaptureDevice.authorizationStatus(for:.audio) == .authorized &&
-        SFSpeechRecognizer.authorizationStatus() == .authorized && accessibility && inputMonitoring
+    var permissionsReady:Bool {microphone && speech && accessibility && inputMonitoring}
+    /// Switched-off permissions, in the order the permissions page lists them.
+    var missingPermissions:[String] {
+        [("Microphone",microphone),("Speech Recognition",speech),("Accessibility",accessibility),("Input Monitoring",inputMonitoring)]
+            .filter{!$0.1}.map{$0.0}
     }
-    // Start the shipping onboarding once, independently of prototype setup.
+    // First-run setup is finished once, independently of prototype setup.
     // Existing transcript history is never reset when the onboarding version changes.
     var onboardingCompleted:Bool { (settings["onboardingVersion"] as? Int ?? 0) >= 1 }
 
-    func beginOnboarding(at step:OnboardingStep = .welcome) {
-        guard !recording,!waiting else{return}
-        onboardingStep=step;onboardingOpen=true
-        if !onboardingCompleted {setSetting("onboardingStage",step.rawValue)}
-        else {onConfig()}
+    var screen:AppScreen {flow.screen}
+    /// Dictation and shortcuts pause while sign-in or setup fills the window.
+    var setupShown:Bool {screen != .main}
+    /// The one way to change what the window shows. Setup completion always comes from the
+    /// profile; a broken profile keeps the main window, which explains the problem.
+    func updateFlow(_ edit:(inout AppFlow)->Void) {
+        guard profileError == nil else{return}
+        var next=flow;edit(&next);next.setupDone=onboardingCompleted
+        guard next != flow else{return}
+        let screenChanged=next.screen != flow.screen
+        flow=next
+        if screenChanged {onConfig()}
     }
-    func moveOnboarding(to step:OnboardingStep) {
-        guard !recording,!waiting else{return};onboardingStep=step
-        if !onboardingCompleted {setSetting("onboardingStage",step.rawValue)}
-    }
-    func finishOnboarding() {
-        guard onboardingOpen,onboardingStep == .permissions,!recording,!waiting else{return}
-        refreshPermissions()
-        guard permissionsReady else{return}
-        guard change({p in var s=p["settings"] as? [String:Any] ?? [:];s["onboardingSeen"]=true;s["onboardingVersion"]=1;s.removeValue(forKey:"onboardingStage");p["settings"]=s}) else{return}
-        onboardingOpen=false;onConfig()
+    /// The permissions page on request (banner, menu, Settings).
+    func requestSetup() {guard !recording,!waiting else{return};refreshPermissions();updateFlow{$0.setupRequested=true}}
+    /// Development builds: walk through sign-in and setup again.
+    func replayWelcome() {guard !recording,!waiting else{return};updateFlow{$0.replayWelcome=true}}
+    /// From the welcome page while already signed in: a replay goes on to setup.
+    func leaveWelcome() {updateFlow{if $0.replayWelcome {$0.replayWelcome=false;$0.setupRequested=true}}}
+    /// Continue, Set up later or Done on the permissions page. The first time, setup is
+    /// recorded as finished, so it never takes over the window again.
+    func finishSetup() {
+        guard screen == .setup,!recording,!waiting else{return}
+        if !onboardingCompleted {
+            guard change({p in var s=p["settings"] as? [String:Any] ?? [:];s["onboardingSeen"]=true;s["onboardingVersion"]=1;s.removeValue(forKey:"onboardingStage");p["settings"]=s}) else{return}
+        }
+        updateFlow{$0.setupRequested=false}
     }
 
     func notify(_ message:String){toastWork?.cancel();toast=message;let job=DispatchWorkItem{[weak self] in self?.toast=""};toastWork=job;DispatchQueue.main.asyncAfter(deadline:.now()+2.5,execute:job)}
@@ -194,7 +208,12 @@ final class FlowModel: ObservableObject {
         return true
     }
     func recordTranscript(_ raw:String,duration:Int,extra:[String:Any]=[:])->(text:String,saved:Bool){do{let result=try store.transcript(raw,duration:duration,session:currentSessionID,extra:extra);if result.saved{profile=result.profile};return(result.text,result.saved)}catch{notify("Transcript could not be saved");return(raw,false)}}
-    func refreshPermissions(){let a=AXIsProcessTrusted(),i=CGPreflightListenEventAccess();if accessibility != a{accessibility=a};if inputMonitoring != i{inputMonitoring=i}}
+    func refreshPermissions(){
+        let a=AXIsProcessTrusted(),i=CGPreflightListenEventAccess()
+        let m=AVCaptureDevice.authorizationStatus(for:.audio) == .authorized,s=SFSpeechRecognizer.authorizationStatus() == .authorized
+        if accessibility != a{accessibility=a};if inputMonitoring != i{inputMonitoring=i}
+        if microphone != m{microphone=m};if speech != s{speech=s}
+    }
     func requestAccessibility(){let options=[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary;_ = AXIsProcessTrustedWithOptions(options);refreshPermissions()}
     func requestInputMonitoring(){_ = CGRequestListenEventAccess();refreshPermissions()}
 }

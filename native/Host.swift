@@ -148,28 +148,35 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.setFrameAutosaveName("Yapper.Main")
         MainActor.assumeIsolated { Updates.shared.start() }   // release builds only
         menus();ready=true;model.refreshPermissions()
-        if model.profileError == nil {
-            if !model.onboardingCompleted {
-                let saved=model.settings["onboardingStage"] as? String ?? ""
-                model.beginOnboarding(at:OnboardingStep(rawValue:saved) ?? (saved == "learn" ? .permissions : .welcome))
-            } else if !model.permissionsReady {
-                model.beginOnboarding(at:.permissions)
-            }
-        }
+        // Sign-in, first-run setup or the main window, by the rules in AppFlow.swift.
+        MainActor.assumeIsolated { Account.shared.onSignInChange={ [weak self] in self?.syncAccount() } }
+        syncAccount()
         syncVoice()
-        if !model.onboardingOpen {model.shortcutStatus=voice.installShortcuts(model.shortcutConfig,allowPartial:true) ?? ""}
+        if !model.setupShown {model.shortcutStatus=voice.installShortcuts(model.shortcutConfig,allowPartial:true) ?? ""}
         window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
 
+    /// Feeds sign-in state into the window's routing. Signing out closes Settings, so the next
+    /// sign-in starts on the main window.
+    func syncAccount() {
+        MainActor.assumeIsolated {
+            let account=Account.shared
+            if !account.signedIn {Store.shared.showingSettings=false}
+            model.updateFlow { flow in
+                flow.signInRequired=account.configured;flow.signedIn=account.signedIn
+                if account.signedIn {flow.replayWelcome=false}
+            }
+        }
+    }
     func syncVoice() {
         guard let model else{return}
         voice.localeIdentifier=model.locale;voice.showBar=model.showBar;voice.contextWords=model.contextWords
         voice.microphoneUID=model.settings["microphoneUID"] as? String ?? ""
-        voice.setBluetoothEarbudsEnabled(ready && !model.onboardingOpen && !model.shortcutEditorOpen && model.bluetoothEarbudsEnabled)
-        // The main window is always the dark Siri look; onboarding keeps its light design.
-        if let window { window.appearance = NSAppearance(named: model.onboardingOpen ? .aqua : .darkAqua) }
+        voice.setBluetoothEarbudsEnabled(ready && !model.setupShown && !model.shortcutEditorOpen && model.bluetoothEarbudsEnabled)
+        // The main window is always the dark Siri look; sign-in and setup keep their light design.
+        if let window { window.appearance = NSAppearance(named: model.setupShown ? .aqua : .darkAqua) }
         if ready && !model.shortcutEditorOpen {
-            if model.onboardingOpen {
+            if model.setupShown {
                 if !onboardingShortcutsSuspended {voice.suspendShortcuts();onboardingShortcutsSuspended=true}
             } else if onboardingShortcutsSuspended {
                 onboardingShortcutsSuspended=false
@@ -179,10 +186,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func showHome() {window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
     @objc func showSettings() {showHome();MainActor.assumeIsolated { Store.shared.showingSettings = true }}
-    @objc func showOnboarding() {showHome();model.beginOnboarding()}
+    @objc func showOnboarding() {showHome();model.replayWelcome()}
     /// Also in the menu-bar menu; opens the window so you see the empty session.
     @MainActor @objc func newSession() {model.newSession();Store.shared.showingSettings=false;showHome()}
-    @objc func showPermissions() {showHome();model.beginOnboarding(at:.permissions)}
+    @objc func showPermissions() {showHome();model.requestSetup()}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {showHome();return true}
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
     func applicationDidBecomeActive(_ notification:Notification) {if ready && !check{model.refreshPermissions();syncVoice()}}
@@ -200,11 +207,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         app.addItem(withTitle:"New Session",action:#selector(newSession),keyEquivalent:"n").target=self
         app.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",").target=self
         MainActor.assumeIsolated { if let update=Updates.shared.menuItem() {app.addItem(update)} }
-        app.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         app.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
-        app.addItem(withTitle:"Sign Out",action:#selector(signOut),keyEquivalent:"").target=self
         app.addItem(withTitle:"Copy last transcript",action:#selector(copyLastTranscript),keyEquivalent:"").target=self
+        #if YAPPER_DEV   // development builds only (build.sh); releases never show these
+        app.addItem(.separator())
+        app.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         app.addItem(withTitle:"Test insertion…",action:#selector(testInsertion),keyEquivalent:"").target=self
+        #endif
+        app.addItem(.separator())
+        app.addItem(withTitle:"Sign Out",action:#selector(signOut),keyEquivalent:"").target=self
         app.addItem(.separator());app.addItem(withTitle:"Quit Yapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let edit=NSMenu(title:"Edit")
         for (title,selector,key) in [("Undo","undo:","z"),("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")] {
@@ -219,18 +230,26 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(withTitle:"New Session",action:#selector(newSession),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:"").target=self
         MainActor.assumeIsolated { if let update=Updates.shared.menuItem() {menu.addItem(update)} }
-        menu.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Copy last transcript",action:#selector(copyLastTranscript),keyEquivalent:"").target=self
+        #if YAPPER_DEV
+        menu.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Test insertion…",action:#selector(testInsertion),keyEquivalent:"").target=self
+        #endif
         menu.addItem(.separator());menu.addItem(withTitle:"Quit Yapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         tray.menu=menu;status=tray
     }
 }
 
 extension Host: NSMenuItemValidation {
-    /// "Sign Out" only while someone is signed in.
+    /// Menu items follow the screen rules (AppFlow): the main window's commands only on the
+    /// main window, and nothing that skips the sign-in page.
     func validateMenuItem(_ item:NSMenuItem)->Bool {
-        item.action != #selector(signOut) || MainActor.assumeIsolated {Account.shared.signedIn}
+        switch item.action {
+        case #selector(signOut)?: return MainActor.assumeIsolated {Account.shared.signedIn}
+        case #selector(showSettings)?,#selector(newSession)?,#selector(showPermissions)?: return model.screen == .main
+        case #selector(showOnboarding)?: return model.screen != .signIn
+        default: return true
+        }
     }
 }

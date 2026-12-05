@@ -10,8 +10,10 @@ import os
     enum Phase: Equatable { case idle, waitingForBrowser, signingIn, failed(String) }
     private struct Attempt { let config: AuthConfig; let pkce: PKCE }
 
-    @Published private(set) var session: AccountSession?
+    @Published private(set) var session: AccountSession? { didSet { if (oldValue == nil) != (session == nil) { onSignInChange?() } } }
     @Published private(set) var phase: Phase = .idle
+    /// Called after signing in or out; Host routes the window from it (AppFlow).
+    var onSignInChange: (() -> Void)?
     var signedIn: Bool { session != nil }
     var user: AccountUser? { session?.user }
     /// False until the website's sign-in addresses are filled in (WEBSITE_LOGIN.md).

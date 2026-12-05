@@ -1,0 +1,42 @@
+# Every push and pull request: unit tests, a development build, and a check that the
+# release code (without development-only menu items) still compiles. Releases themselves
+# are made on a Mac with ./release.sh, because they need your Developer ID and notary login.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: xcrun swiftc --version
+
+      - name: Sparkle (pinned version, checked fingerprint)
+        run: ./release.sh setup
+
+      - name: Unit tests
+        run: ./dev.sh test
+
+      - name: Development build
+        env:
+          YAPPER_ALLOW_ADHOC: "1"   # CI has no signing certificate
+        run: ./build.sh
+
+      - name: Release code compiles (no development menu items)
+        run: |
+          xcrun swiftc -typecheck -target "$(uname -m)-apple-macosx14.0" \
+            -module-cache-path build/swift-cache -F vendor/Sparkle native/*.swift

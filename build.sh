@@ -35,12 +35,15 @@ fi
 if [ "$release" = 1 ] && { [ -z "${YAPPER_BUNDLE_ID:-}" ] || [ -z "${YAPPER_FEED_URL:-}" ]; }; then
     printf '%s\n' 'A release needs YAPPER_BUNDLE_ID and YAPPER_FEED_URL (use ./release.sh, which reads release.env).' >&2; exit 1
 fi
+# Development builds get YAPPER_DEV (developer-only menu items); releases never do.
+dev_flags="-D YAPPER_DEV"
+if [ "$release" = 1 ]; then dev_flags=; fi
 staging=$(mktemp -d "$PWD/build/native-stage.XXXXXX")
 app="$staging/Yapper.app"
 bundle="$app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
 # shellcheck disable=SC2086
-swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" $sparkle_flags native/*.swift -o "$bundle/MacOS/Yapper"
+swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" $sparkle_flags $dev_flags native/*.swift -o "$bundle/MacOS/Yapper"
 # MCP server agents launch to report back (summaries shown under the dictation bubble).
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" mcp/yapper-mcp.swift -o "$bundle/MacOS/yapper-mcp"
 cp native/Info.plist "$bundle/Info.plist"

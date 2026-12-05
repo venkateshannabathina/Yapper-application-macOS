@@ -25,6 +25,15 @@ struct PrivacyPage: View {
                         .disabled(count == 0)
                 }
             }
+            SettingsCard(label: "Permissions") {
+                SettingsRow(title: model.permissionsReady ? "All permissions on" : "\(model.missingPermissions.count) of 4 off",
+                            hint: model.permissionsReady
+                                ? "Microphone, Speech Recognition, Accessibility and Input Monitoring."
+                                : "Off: \(model.missingPermissions.joined(separator: ", ")).") {
+                    Button("Review…") { model.requestSetup() }
+                        .buttonStyle(SoftButtonStyle())
+                }
+            }
         }
         .confirmationDialog("Delete all history?", isPresented: $confirmDelete) {
             // Clears Yapper's saved transcripts; the Keep history setting stays as it is.

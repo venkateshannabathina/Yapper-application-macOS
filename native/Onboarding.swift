@@ -47,26 +47,22 @@ private extension View {
     }
 }
 
-private final class OnboardingPermissions:ObservableObject {
-    @Published var microphone=false
-    @Published var speech=false
+private final class OnboardingHelp:ObservableObject {
     @Published var showHelp=false
     @Published var copiedPath=false
-    func refresh(_ model:FlowModel) {
-        let m=AVCaptureDevice.authorizationStatus(for:.audio) == .authorized
-        let s=SFSpeechRecognizer.authorizationStatus() == .authorized
-        if microphone != m {microphone=m};if speech != s {speech=s}
-        model.refreshPermissions()
-    }
 }
 
+/// The sign-in page (`.signIn`) and the permissions page (`.setup`). Which one shows, and when
+/// either closes, is up to AppFlow: these pages only report what the person did.
 struct OnboardingView:View {
     @ObservedObject var model:FlowModel
-    @StateObject private var permissions=OnboardingPermissions()
+    @StateObject private var permissions=OnboardingHelp()
     @ObservedObject private var account=Account.shared
     private var busy:Bool {model.recording || model.waiting}
-    private var allGranted:Bool {permissions.microphone && permissions.speech && model.accessibility && model.inputMonitoring}
-    private var grantedCount:Int {[permissions.microphone,permissions.speech,model.accessibility,model.inputMonitoring].filter{$0}.count}
+    private var allGranted:Bool {model.permissionsReady}
+    private var grantedCount:Int {4-model.missingPermissions.count}
+    /// Opened again from the banner or menu after first-run setup, rather than as part of it.
+    private var revisiting:Bool {model.flow.setupDone}
     var body:some View {
         ZStack {
             // One sky behind both pages, so the video keeps playing between steps.
@@ -76,7 +72,7 @@ struct OnboardingView:View {
                     softEdge(height:g.size.height*0.38)
                 }
             }.ignoresSafeArea()
-            if model.onboardingStep == .welcome { welcome }
+            if model.screen == .signIn { welcome }
             else {
                 GeometryReader { geometry in
                     let compact=geometry.size.height<530
@@ -88,18 +84,16 @@ struct OnboardingView:View {
             }
         }
         .foregroundStyle(.white)
-        .animation(.easeInOut(duration:0.2),value:model.onboardingStep)
-        .onAppear {permissions.refresh(model)}
-        .onChange(of:model.onboardingStep) {_,_ in permissions.refresh(model)}
+        .animation(.easeInOut(duration:0.2),value:model.screen)
+        .onAppear {model.refreshPermissions()}
+        .onChange(of:model.screen) {_,_ in model.refreshPermissions()}
         // The drag tile has done its job once its list includes Yapper.
         .onChange(of:model.accessibility) {_,granted in if granted && PermissionDragHelper.shared.list == .accessibility {PermissionDragHelper.shared.close()}}
         .onChange(of:model.inputMonitoring) {_,granted in if granted && PermissionDragHelper.shared.list == .inputMonitoring {PermissionDragHelper.shared.close()}}
         .onDisappear {PermissionDragHelper.shared.close()}
-        // Back from the browser and signed in: on to permissions.
-        .onChange(of:account.signedIn) {_,signedIn in if signedIn && model.onboardingStep == .welcome {model.moveOnboarding(to:.permissions)}}
-        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) {_ in permissions.refresh(model)}
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) {_ in model.refreshPermissions()}
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()) {_ in
-            if model.onboardingStep == .permissions {permissions.refresh(model)}
+            if model.screen == .setup {model.refreshPermissions()}
         }
         .sheet(isPresented:$permissions.showHelp) {permissionHelp}
     }
@@ -165,10 +159,11 @@ struct OnboardingView:View {
         default: return account.user.map {"continue as \($0.name ?? $0.email ?? "you")"} ?? "login via browser"
         }
     }
-    /// Opens the website's sign-in in the browser (clicking again starts a fresh one). Builds
-    /// without the website's sign-in details yet (WEBSITE_LOGIN.md) go straight on.
+    /// Opens the website's sign-in in the browser (clicking again starts a fresh one). Signing
+    /// in moves the window on by itself (Host.syncAccount). Already signed in, which happens only
+    /// when development builds replay this page, or no sign-in in this build: go straight on.
     private func login() {
-        if account.signedIn || !account.configured {model.moveOnboarding(to:.permissions)} else {account.signIn()}
+        if account.signedIn || !account.configured {model.leaveWelcome()} else {account.signIn()}
     }
     /// Progressive blur that thickens toward the bottom, under a fade to the page colour.
     private func softEdge(height:CGFloat)->some View {
@@ -185,19 +180,15 @@ struct OnboardingView:View {
     private func asset(_ name:String,_ ext:String)->NSImage? {
         Bundle.main.url(forResource:name,withExtension:ext).flatMap {NSImage(contentsOf:$0)}
     }
+    /// Step dots during first-run setup. No Back: signing in is done, and Sign Out lives in
+    /// Settings → Account.
     private var progressHeader:some View {
-        HStack {
-            Button {
-                model.moveOnboarding(to:.welcome)
-            } label: { Image(systemName:"chevron.left").font(.system(size:15,weight:.semibold)).frame(width:32,height:32).background(.white.opacity(0.16),in:Circle()) }
-                .buttonStyle(.plain).disabled(busy).accessibilityLabel("Back")
-            Spacer()
-            HStack(spacing:6) {
+        HStack(spacing:6) {
+            if !revisiting {
                 ForEach(0..<2,id:\.self) { i in Capsule().fill(.white.opacity(i == 1 ? 1:0.35)).frame(width:i == 1 ? 19:6,height:6) }
-            }.accessibilityLabel("Step 2 of 2")
-            Spacer()
-            Color.clear.frame(width:32,height:32)
-        }
+            }
+        }.frame(maxWidth:.infinity).frame(height:32)
+            .accessibilityElement().accessibilityLabel(revisiting ? "" : "Step 2 of 2").accessibilityHidden(revisiting)
     }
     private func title(_ eyebrow:String,_ heading:String,_ subtitle:String,compact:Bool)->some View {
         VStack(alignment:.leading,spacing:compact ? 6:9) {
@@ -208,17 +199,21 @@ struct OnboardingView:View {
     }
     private func permissionsPage(compact:Bool)->some View {
         Group {
-            title("Permissions","Let’s get you set up.","A few permissions let Yapper write wherever you speak.",compact:compact)
+            if revisiting {
+                title("Permissions","Check your permissions.","Yapper needs all four to hear you and type where you speak.",compact:compact)
+            } else {
+                title("Permissions","Let’s get you set up.","A few permissions let Yapper write wherever you speak.",compact:compact)
+            }
             VStack(spacing:0) {
-                permissionRow("Microphone",detail:"Hear your voice",symbol:"mic",granted:permissions.microphone,compact:compact) {
+                permissionRow("Microphone",detail:"Hear your voice",symbol:"mic",granted:model.microphone,compact:compact) {
                     if AVCaptureDevice.authorizationStatus(for:.audio) == .notDetermined {
-                        AVCaptureDevice.requestAccess(for:.audio){_ in DispatchQueue.main.async{permissions.refresh(model)}}
+                        AVCaptureDevice.requestAccess(for:.audio){_ in DispatchQueue.main.async{model.refreshPermissions()}}
                     } else {openPrivacy("Privacy_Microphone")}
                 }
                 divider
-                permissionRow("Speech Recognition",detail:"Turn speech into text",symbol:"waveform",granted:permissions.speech,compact:compact) {
+                permissionRow("Speech Recognition",detail:"Turn speech into text",symbol:"waveform",granted:model.speech,compact:compact) {
                     if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
-                        SFSpeechRecognizer.requestAuthorization{_ in DispatchQueue.main.async{permissions.refresh(model)}}
+                        SFSpeechRecognizer.requestAuthorization{_ in DispatchQueue.main.async{model.refreshPermissions()}}
                     } else {openPrivacy("Privacy_SpeechRecognition")}
                 }
                 divider
@@ -238,7 +233,17 @@ struct OnboardingView:View {
                             .buttonStyle(.plain).accessibilityLabel("Can’t find Yapper in System Settings?")
                     }
                 }.font(.system(size:12,weight:.medium)).foregroundStyle(onboardingInk.opacity(0.78))   // sits on the pale fade
-                primary("Continue",enabled:allGranted && !busy) {permissions.refresh(model);model.finishOnboarding()}
+                if revisiting {
+                    primary("Done",enabled:!busy) {model.refreshPermissions();model.finishSetup()}
+                } else {
+                    primary("Continue",enabled:allGranted && !busy) {model.refreshPermissions();model.finishSetup()}
+                    // Setup shows once: skipping it is fine, the main window then says what's off.
+                    if !allGranted {
+                        Button("Set up later") {model.finishSetup()}
+                            .buttonStyle(.plain).font(.system(size:11,weight:.medium))
+                            .foregroundStyle(onboardingInk.opacity(0.6)).disabled(busy)
+                    }
+                }
             }.frame(maxWidth:.infinity)   // keep Continue centred when "Need help?" is hidden
         }
     }

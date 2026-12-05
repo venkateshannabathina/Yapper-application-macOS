@@ -4,6 +4,10 @@
 
 An original macOS voice-dictation application inspired by the public desktop experience of Wispr Flow. No Wispr source code, service credentials, or proprietary backend is required.
 
+## Develop
+
+See `DEVELOPMENT.md`: one-time setup, the `./dev.sh watch` loop, how screens and state are organised, branches and pull requests, and releasing with `./release.sh`.
+
 ## Run
 
 Requires macOS 14 or later. Quit any running Yapper, then open `build/Yapper.app` or double-click `run.command`. The launcher uses an existing signed app without rebuilding; a source checkout builds it first. New users should use a notarized release and keep the app in Applications.
@@ -28,7 +32,7 @@ For distribution outside the App Store, obtain a Developer ID Application certif
 - Existing local vocabulary and style data remain compatible with the native formatter, but their separate screens are no longer exposed.
 - Scratchpad is no longer exposed in the interface. Previously saved notes are preserved in the local profile.
 - Settings has only Shortcuts, Microphone, My languages, App Language, and Theme. Microphone selection applies to this app's input engine; the active dictation language uses Apple Speech's supported locales. English, Japanese, and Telugu are available for the main app interface, and light/dark/system themes are supported.
-- New profiles see the Yapper welcome screen based on the supplied template, then a live permissions screen. Continue becomes available when all four permissions are granted and opens history directly. Returning users with missing permissions see the recovery screen. The in-app help explains how to add Yapper if it does not appear in System Settings and reveals the exact app in Finder. No permissions are granted without the user's approval.
+- New users sign in through Yapper's website in their browser (`WEBSITE_LOGIN.md`), then see a live permissions screen once. Continue becomes available when all four permissions are granted; "Set up later" skips it. Returning users go straight to the main window; if a permission is later switched off, a banner says what stops working and Fix reopens the permissions screen. Settings → Account shows who is signed in and signs out. The in-app help explains how to add Yapper if it does not appear in System Settings and reveals the exact app in Finder. No permissions are granted without the user's approval.
 
 ## Architecture
 
@@ -48,6 +52,8 @@ See `SYSTEM_WIDE_DICTATION.md` for the reference findings, architecture and cros
 Installed Yapper stores its own profile in `~/Library/Application Support/Yapper/profile.json`. It does not import prototype FlowDesk history or settings. The old FlowDesk profile remains untouched, and subsequent Yapper launches preserve the installed app's own history. The app does not read or modify a Wispr profile.
 
 ## Tests
+
+`./dev.sh test` compiles and runs every unit test, including the screen rules in `tests/app-flow-check.swift`. CI runs them on every pull request.
 
 Run `swiftc native/ProfileStore.swift native/TranscriptProcessor.swift tests/native-profile.swift -o /tmp/yapper-profile-check && /tmp/yapper-profile-check` to test the native profile, migration compatibility, formatting and note versions. Run `sh tests/native-check.sh` in an interactive Mac session to check persistence between two isolated application processes. Neither test requests microphone access.
 

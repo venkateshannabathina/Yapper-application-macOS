@@ -1,15 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// The window's content: onboarding until it's finished, then the main window.
+/// The window's content: sign-in, first-run setup or the main window (rules in AppFlow.swift).
 struct AppRootView: View {
     @ObservedObject var model: FlowModel
     var body: some View {
-        // Light colours for onboarding's SwiftUI content only. Host owns the window's appearance:
-        // `.preferredColorScheme` would also set it, and on closing restore the light window
-        // after Host had switched it to dark, leaving the toolbar blur and glass buttons light.
-        if model.onboardingOpen { OnboardingView(model: model).environment(\.colorScheme, .light) }
-        else { RootView().environment(Store.shared).environmentObject(model) }
+        // Light colours for the sign-in and setup pages' SwiftUI content only. Host owns the
+        // window's appearance: `.preferredColorScheme` would also set it, and on closing restore
+        // the light window after Host had switched it to dark, leaving the toolbar light.
+        switch model.screen {
+        case .signIn, .setup: OnboardingView(model: model).environment(\.colorScheme, .light)
+        case .main: RootView().environment(Store.shared).environmentObject(model)
+        }
     }
 }
 
@@ -57,6 +59,13 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.toast)
+        // A permission switched off after setup: say so here rather than take the window over.
+        .overlay(alignment: .top) {
+            if !store.showingSettings && !model.permissionsReady {
+                PermissionBanner().padding(.top, 58).transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: model.permissionsReady)
         .frame(minWidth: 700, minHeight: 420)
     }
 
@@ -81,6 +90,37 @@ struct RootView: View {
             TopEdgeBlur().frame(height: M.topBlurHeight)
         }
         .overlay(alignment: .topLeading) { ToolbarControls() }
+    }
+}
+
+/// What's switched off and what that stops, with Fix opening the permissions page.
+private struct PermissionBanner: View {
+    @EnvironmentObject private var model: FlowModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Color(red: 1, green: 0.78, blue: 0.3))
+            Text(Self.message(model.missingPermissions))
+                .font(Fonts.chip)
+                .foregroundStyle(Palette.answerText)
+            Button("Fix") { model.requestSetup() }
+                .buttonStyle(SoftButtonStyle())
+                .accessibilityLabel("Fix permissions")
+        }
+        .padding(.leading, 14).padding(.trailing, 5).padding(.vertical, 5)
+        .background(Capsule().fill(Palette.chip))
+        .accessibilityElement(children: .contain)
+    }
+
+    static func message(_ missing: [String]) -> String {
+        guard missing.count == 1, let name = missing.first else {
+            return "\(missing.count) permissions are off, so dictation won't fully work."
+        }
+        let effect = ["Microphone": "Yapper can't hear you", "Speech Recognition": "Yapper can't transcribe",
+                      "Accessibility": "Yapper can't type for you", "Input Monitoring": "your shortcut won't work"][name] ?? "dictation won't fully work"
+        return "\(name) is off, so \(effect)."
     }
 }
 
