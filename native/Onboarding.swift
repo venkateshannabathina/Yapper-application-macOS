@@ -5,6 +5,60 @@ import Speech
 
 private let onboardingBlue = Color(red:109.0/255,green:145.0/255,blue:203.0/255)
 private let onboardingInk = Color(red:0.09,green:0.12,blue:0.19)
+/// The pale sky-white the welcome video fades into at the bottom.
+private let onboardingMist = Color(red:0.955,green:0.972,blue:0.992)
+
+/// Looping, silent sky video behind the welcome art. The bundled clip has no
+/// audio track, so it never competes with the earbuds' Play/Pause gesture.
+private struct OnboardingSky:NSViewRepresentable {
+    final class PlayerView:NSView {
+        private let player=AVQueuePlayer()
+        private let playerLayer=AVPlayerLayer()
+        private var looper:AVPlayerLooper?
+        override init(frame:NSRect) {
+            super.init(frame:frame)
+            playerLayer.player=player
+            playerLayer.videoGravity = .resizeAspectFill
+            // Sky blue until the first frame arrives.
+            playerLayer.backgroundColor=NSColor(red:0.33,green:0.58,blue:0.88,alpha:1).cgColor
+            wantsLayer=true
+            player.isMuted=true
+            player.preventsDisplaySleepDuringVideoPlayback=false
+            if let url=Bundle.main.url(forResource:"OnboardingSky",withExtension:"mp4") {
+                looper=AVPlayerLooper(player:player,templateItem:AVPlayerItem(url:url))
+            }
+        }
+        required init?(coder:NSCoder) {nil}
+        override func makeBackingLayer()->CALayer {playerLayer}
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil {player.pause()} else {player.play()}
+        }
+    }
+    func makeNSView(context:Context)->PlayerView {PlayerView()}
+    func updateNSView(_ view:PlayerView,context:Context) {}
+}
+
+/// Light-blue glass pill: soft vertical gradient, bright rim and a top highlight.
+private struct GlassPillButtonStyle:ButtonStyle {
+    func makeBody(configuration:Configuration)->some View {
+        configuration.label
+            .font(.system(size:15,weight:.medium))
+            .foregroundStyle(Color(red:0.11,green:0.15,blue:0.22))
+            .padding(.horizontal,20).frame(height:42)
+            .background {
+                Capsule()
+                    .fill(LinearGradient(colors:[Color(red:0.92,green:0.96,blue:1.0),Color(red:0.71,green:0.83,blue:0.96)],startPoint:.top,endPoint:.bottom))
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.95),lineWidth:1.5))
+                    .overlay(Capsule().inset(by:2.5).stroke(LinearGradient(colors:[.white.opacity(0.9),.white.opacity(0)],startPoint:.top,endPoint:.center),lineWidth:1))
+                    .shadow(color:Color(red:0.2,green:0.36,blue:0.58).opacity(0.22),radius:9,y:3)
+            }
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed ? 0.97:1)
+            .brightness(configuration.isPressed ? -0.04:0)
+            .animation(.easeOut(duration:0.12),value:configuration.isPressed)
+    }
+}
 
 private final class OnboardingPermissions:ObservableObject {
     @Published var microphone=false
@@ -50,32 +104,53 @@ struct OnboardingView:View {
         .sheet(isPresented:$permissions.showHelp) {permissionHelp}
     }
 
-    // Art and lettering are extracted from the supplied SVG. Only the button
-    // and the window are interactive native controls; no screenshot/web view.
+    // Welcome: a looping sky video with the art and lettering laid over it, a soft
+    // bottom edge (blur + fade, like the system's soft scroll edge) and the sign-in
+    // button in the bottom-right corner. Only the button is interactive.
     private var welcome:some View {
         GeometryReader { g in
             let w=g.size.width,h=g.size.height
+            // The art group keeps the supplied composition, laid out in a 375×359 unit box.
+            let unit=min(h*0.70/359,w*0.90/375)
+            let left=(w-375*unit)/2-w*0.02,top=h*0.04
             ZStack(alignment:.topLeading) {
+                OnboardingSky()
+                softEdge(height:h*0.32).frame(maxHeight:.infinity,alignment:.bottom)
                 if let art=asset("OnboardingArt","png") {
-                    Image(nsImage:art).resizable().frame(width:w*463/617,height:h*495/848)
-                        .position(x:w*463/617/2,y:h*(41+495/2.0)/848)
+                    Image(nsImage:art).resizable().frame(width:300*unit,height:321*unit)
+                        .position(x:left+150*unit,y:top+160.5*unit)
                         .accessibilityHidden(true)
                 }
                 if let wordmark=asset("OnboardingWordmark","svg") {
-                    Image(nsImage:wordmark).resizable().frame(width:w*430/617,height:h*126/848)
-                        .position(x:w*(311-140+215)/617,y:h*(554-110+63)/848)
+                    Image(nsImage:wordmark).resizable().frame(width:280*unit,height:82*unit)
+                        .position(x:left+(95+140)*unit,y:top+(277+41)*unit)
                         .accessibilityLabel("Yapper")
                 } else {
-                    Text("Yapper").font(.system(size:w*0.16,weight:.heavy)).position(x:w*0.63,y:h*0.60)
+                    Text("Yapper").font(.system(size:66*unit,weight:.heavy)).position(x:left+235*unit,y:top+318*unit)
                 }
+            }
+            .overlay(alignment:.bottomTrailing) {
                 Button {model.moveOnboarding(to:.permissions)} label: {
-                    Text("Hop In").font(.system(size:max(13,w*0.034),weight:.semibold))
-                        .foregroundStyle(onboardingInk)
-                        .frame(width:max(100,w*146/617),height:max(36,h*58/848))
-                        .background(.white,in:Capsule())
-                }.buttonStyle(.plain).position(x:w/2,y:h*752/848)
-            }.frame(maxWidth:.infinity,maxHeight:.infinity).clipped()
+                    HStack(spacing:8) {
+                        Image(systemName:"globe").font(.system(size:14,weight:.semibold))
+                        Text("login via browser")
+                    }
+                }.buttonStyle(GlassPillButtonStyle()).padding(.trailing,28).padding(.bottom,26)
+            }
+            .frame(width:w,height:h).clipped()
         }.ignoresSafeArea()
+    }
+    /// Progressive blur that thickens toward the bottom, under a fade to the page colour.
+    private func softEdge(height:CGFloat)->some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+                .mask(LinearGradient(stops:[.init(color:.clear,location:0),.init(color:.black,location:0.6)],startPoint:.top,endPoint:.bottom))
+            LinearGradient(stops:[
+                .init(color:onboardingMist.opacity(0),location:0),
+                .init(color:onboardingMist.opacity(0.3),location:0.4),
+                .init(color:onboardingMist.opacity(0.82),location:0.75),
+                .init(color:onboardingMist,location:1)],startPoint:.top,endPoint:.bottom)
+        }.frame(height:height).allowsHitTesting(false).accessibilityHidden(true)
     }
     private func asset(_ name:String,_ ext:String)->NSImage? {
         Bundle.main.url(forResource:name,withExtension:ext).flatMap {NSImage(contentsOf:$0)}

@@ -32,7 +32,7 @@ swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/
 # MCP server agents launch to report back (summaries shown under the dictation bubble).
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" mcp/yapper-mcp.swift -o "$bundle/MacOS/yapper-mcp"
 cp native/Info.plist "$bundle/Info.plist"
-cp native/Assets/OnboardingArt.png native/Assets/OnboardingWordmark.svg "$bundle/Resources/"
+cp native/Assets/OnboardingArt.png native/Assets/OnboardingWordmark.svg native/Assets/OnboardingSky.mp4 "$bundle/Resources/"
 cp native/Assets/Figtree.ttf native/Assets/Figtree-OFL.txt "$bundle/Resources/"
 swift -module-cache-path "$PWD/build/swift-cache" native/Assets/generate-icon.swift native/Assets/YapperIcon.svg "$bundle/Resources/YapperIcon.icns"
 if [ "$release" = 1 ]; then
