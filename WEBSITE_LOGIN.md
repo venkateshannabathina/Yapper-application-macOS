@@ -38,6 +38,24 @@ Endpoints:
 Ready-made options: Clerk (OAuth applications), Auth0 (a "Native" application), Supabase
 (its OAuth server feature), or the website's own backend.
 
+## Current setup: Auth0
+
+- Tenant `yapper` (US) at `https://yapper.us.auth0.com`. Its dashboard is manage.auth0.com.
+- Application "Yapper", type Native. Client ID `Zx49aY7I5xTEP802S3MLX3MXM4uOZvBC`, which is public;
+  a native app has no client secret.
+- Allowed callback URL: `yapper://auth/callback`.
+- Grants: Authorization Code and Refresh Token. Implicit is off.
+- Refresh tokens rotate (each one works once) and last at most one year.
+- Sign-in methods: email and password, and Google.
+
+Before launch:
+
+- Google sign-in uses Auth0's shared development keys. Add your own Google OAuth client
+  under Authentication → Social → google-oauth2.
+- Auth0 shows people an extra "confirm sign-in for Yapper" screen, because `yapper://` links
+  can't be verified. It is a security feature, so leave it on unless it bothers people.
+- Set the login page's logo and colours under Branding → Universal Login.
+
 ## Connecting the app
 
 Fill in the four keys in `native/Info.plist`:

@@ -146,6 +146,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.contentView=NSHostingView(rootView:AppRootView(model:model))
         window.delegate=self;window.isReleasedWhenClosed=false;window.center()
         window.setFrameAutosaveName("Yapper.Main")
+        MainActor.assumeIsolated { Updates.shared.start() }   // release builds only
         menus();ready=true;model.refreshPermissions()
         if model.profileError == nil {
             if !model.onboardingCompleted {
@@ -198,6 +199,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let root=NSMenuItem();root.submenu=app;bar.addItem(root)
         app.addItem(withTitle:"New Session",action:#selector(newSession),keyEquivalent:"n").target=self
         app.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",").target=self
+        MainActor.assumeIsolated { if let update=Updates.shared.menuItem() {app.addItem(update)} }
         app.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         app.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
         app.addItem(withTitle:"Sign Out",action:#selector(signOut),keyEquivalent:"").target=self
@@ -216,6 +218,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu=NSMenu();menu.addItem(withTitle:"Open Yapper",action:#selector(showHome),keyEquivalent:"").target=self
         menu.addItem(withTitle:"New Session",action:#selector(newSession),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:"").target=self
+        MainActor.assumeIsolated { if let update=Updates.shared.menuItem() {menu.addItem(update)} }
         menu.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Copy last transcript",action:#selector(copyLastTranscript),keyEquivalent:"").target=self

@@ -1,0 +1,156 @@
+#!/bin/bash
+# Publish a Yapper release: Developer ID build, Apple notarization, DMG and Sparkle appcast.
+#
+#   ./release.sh check    List what is still missing before you can release
+#   ./release.sh setup    Fetch Sparkle into vendor/Sparkle (pinned version, checked fingerprint)
+#   ./release.sh 0.6      Release version 0.6
+#
+# Settings: release.env. Results in build/releases/: Yapper-<version>.dmg and appcast.xml.
+# Upload both to the website; every installed copy then updates itself. Release notes: put
+# Yapper-<version>.html (or .md) in build/releases before releasing.
+set -euo pipefail
+cd "$(dirname "$0")"
+# shellcheck source=release.env
+source ./release.env
+
+SPARKLE_VERSION=2.10.1
+SPARKLE_SHA256=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
+releases=build/releases
+plist=native/Info.plist
+
+say() { printf '\033[1m[release]\033[0m %s\n' "$*"; }
+die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
+info() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null || true; }
+
+# Same toolchain choice as dev.sh: with only the Command Line Tools, the macOS 26 SDK.
+if [ -z "${SDKROOT:-}" ] && [ "$(xcode-select -p 2>/dev/null)" = /Library/Developer/CommandLineTools ]; then
+    sdk=$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.*.sdk 2>/dev/null | tail -1 || true)
+    if [ -n "$sdk" ]; then export SDKROOT=$sdk; fi
+fi
+
+developer_id() {
+    if [ -n "${YAPPER_SIGN_IDENTITY:-}" ]; then printf '%s\n' "$YAPPER_SIGN_IDENTITY"; return; fi
+    security find-identity -v -p codesigning | awk '/"Developer ID Application:/ {print $2; exit}'
+}
+
+setup() {
+    if [ "$(cat vendor/Sparkle/VERSION 2>/dev/null)" = "$SPARKLE_VERSION" ]; then
+        say "Sparkle $SPARKLE_VERSION is already in vendor/Sparkle"; return
+    fi
+    local tmp; tmp=$(mktemp -d "${TMPDIR:-/tmp}/yapper-sparkle.XXXXXX")
+    mkdir "$tmp/archive" "$tmp/unpacked"
+    say "Downloading Sparkle $SPARKLE_VERSION from its GitHub releases ..."
+    curl -sSL --fail -o "$tmp/archive/Sparkle.tar.xz" \
+        "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+    if [ "$(shasum -a 256 "$tmp/archive/Sparkle.tar.xz" | cut -d' ' -f1)" != "$SPARKLE_SHA256" ]; then
+        rm -rf "$tmp"; die "The download doesn't match Sparkle's published fingerprint. Nothing was installed."
+    fi
+    tar -xJf "$tmp/archive/Sparkle.tar.xz" -C "$tmp/unpacked"
+    rm -rf vendor/Sparkle && mkdir -p vendor/Sparkle
+    ditto "$tmp/unpacked/Sparkle.framework" vendor/Sparkle/Sparkle.framework
+    ditto "$tmp/unpacked/bin" vendor/Sparkle/bin
+    cp "$tmp/unpacked/LICENSE" vendor/Sparkle/LICENSE
+    printf '%s\n' "$SPARKLE_VERSION" > vendor/Sparkle/VERSION
+    rm -rf "$tmp"
+    say "Sparkle $SPARKLE_VERSION is in vendor/Sparkle"
+}
+
+# Prints every requirement; fails if any is missing.
+check() {
+    local missing=0
+    ok() { printf '  \033[32m✓\033[0m %s\n' "$1"; }
+    todo() { printf '  \033[31m✗\033[0m %s\n      %s\n' "$1" "$2"; missing=1; }
+    note() { printf '  \033[33m!\033[0m %s\n      %s\n' "$1" "$2"; }
+
+    if [ -n "$(developer_id)" ]; then ok "Developer ID Application certificate"
+    else todo "Developer ID Application certificate" "Join the Apple Developer Program, create one at developer.apple.com → Certificates, and open the downloaded file."; fi
+
+    if xcrun notarytool history --keychain-profile "$YAPPER_NOTARY_PROFILE" >/dev/null 2>&1; then ok "Notarization login (\"$YAPPER_NOTARY_PROFILE\")"
+    else todo "Notarization login" "Run: xcrun notarytool store-credentials $YAPPER_NOTARY_PROFILE --apple-id <your Apple ID> --team-id <team ID>  (it asks for an app-specific password from account.apple.com; needs internet)"; fi
+
+    if [ -d vendor/Sparkle/Sparkle.framework ]; then ok "Sparkle $(cat vendor/Sparkle/VERSION 2>/dev/null)"
+    else todo "Sparkle" "Run: ./release.sh setup"; fi
+
+    local key; key=$(info SUPublicEDKey)
+    if [ -n "$key" ] && [ -x vendor/Sparkle/bin/generate_keys ] && [ "$(vendor/Sparkle/bin/generate_keys -p 2>/dev/null)" = "$key" ]; then
+        ok "Update signing key (in your Keychain, matches Info.plist)"
+    else todo "Update signing key" "Run vendor/Sparkle/bin/generate_keys and put the SUPublicEDKey it prints into native/Info.plist."; fi
+
+    case "$YAPPER_BUNDLE_ID" in
+        "") todo "App ID" "Set YAPPER_BUNDLE_ID in release.env, e.g. com.yourdomain.yapper" ;;
+        *.local) todo "App ID" "YAPPER_BUNDLE_ID is the development ID. Pick the permanent one." ;;
+        *) ok "App ID $YAPPER_BUNDLE_ID" ;;
+    esac
+    case "$YAPPER_FEED_URL" in
+        https://?*) ok "Update feed $YAPPER_FEED_URL" ;;
+        *) todo "Update feed" "Set YAPPER_FEED_URL in release.env to an https:// address on your website." ;;
+    esac
+    case "$YAPPER_DOWNLOAD_URL" in
+        https://?*/) ok "Download folder $YAPPER_DOWNLOAD_URL" ;;
+        *) todo "Download folder" "Set YAPPER_DOWNLOAD_URL in release.env to an https:// folder ending in /." ;;
+    esac
+
+    if [ -n "$(info YapperAuthAuthorizeURL)" ] && [ -n "$(info YapperAuthClientID)" ]; then ok "Website sign-in"
+    else note "Website sign-in isn't set up" "Releases still work, but onboarding skips login (see WEBSITE_LOGIN.md)."; fi
+    return "$missing"
+}
+
+notarize() {
+    say "Notarizing $(basename "$1") with Apple (usually a few minutes) ..."
+    local out status id
+    out=$(xcrun notarytool submit "$1" --keychain-profile "$YAPPER_NOTARY_PROFILE" --wait --output-format json) || true
+    status=$(printf '%s' "$out" | plutil -extract status raw -o - - 2>/dev/null || true)
+    if [ "$status" != Accepted ]; then
+        id=$(printf '%s' "$out" | plutil -extract id raw -o - - 2>/dev/null || true)
+        if [ -n "$id" ]; then xcrun notarytool log "$id" --keychain-profile "$YAPPER_NOTARY_PROFILE" || true; fi
+        die "Apple didn't accept $(basename "$1") (status: ${status:-no answer}). The log above says why."
+    fi
+}
+
+release() {
+    local version=$1
+    [[ $version =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || die "Give a version like 0.6 or 1.0.1"
+    say "Checking everything a release needs ..."
+    check || die "Fix the items marked ✗ above, then run ./release.sh $version again."
+    local dmg="$releases/Yapper-$version.dmg"
+    [ ! -e "$dmg" ] || die "$dmg already exists: each version is released once."
+
+    # Sparkle compares build numbers, so every release gets the next one.
+    local build=$(( $(info CFBundleVersion) + 1 ))
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleVersion $build" "$plist"
+    say "Version $version (build $build) written to native/Info.plist: commit it with this release."
+
+    local identity; identity=$(developer_id)
+    say "Building with the Developer ID ..."
+    YAPPER_RELEASE=1 YAPPER_SIGN_IDENTITY="$identity" YAPPER_BUNDLE_ID="$YAPPER_BUNDLE_ID" YAPPER_FEED_URL="$YAPPER_FEED_URL" ./build.sh
+    local app=build/Yapper.app work
+    work=$(mktemp -d "${TMPDIR:-/tmp}/yapper-release.XXXXXX")
+
+    # The app is notarized and stapled by itself too, so it opens offline once copied out of the DMG.
+    ditto -c -k --keepParent "$app" "$work/Yapper.zip"
+    notarize "$work/Yapper.zip"
+    xcrun stapler staple "$app"
+    rm -rf "$work"
+
+    mkdir -p "$releases"
+    ./package-dmg.sh "$dmg"
+    codesign --force --sign "$identity" --timestamp "$dmg"
+    notarize "$dmg"
+    xcrun stapler staple "$dmg"
+    spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+
+    say "Signing the update with your key and writing the appcast ..."
+    say "(The first time, macOS asks to let generate_appcast use the key: choose Always Allow.)"
+    vendor/Sparkle/bin/generate_appcast --download-url-prefix "$YAPPER_DOWNLOAD_URL" "$releases"
+
+    say "Released Yapper $version. Upload to your website:"
+    printf '  %-40s -> %s\n' "$dmg" "$YAPPER_DOWNLOAD_URL$(basename "$dmg")" "$releases/appcast.xml" "$YAPPER_FEED_URL"
+    say "Keep build/releases: older DMGs there let Sparkle make small delta updates."
+}
+
+case "${1:-}" in
+    check) check && say "Ready to release." ;;
+    setup) setup ;;
+    ""|-h|--help|help) sed -n '2,10p' "$0" ;;
+    *) release "$1" ;;
+esac

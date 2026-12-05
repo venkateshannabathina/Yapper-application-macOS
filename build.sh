@@ -24,17 +24,50 @@ fi
 if [ "$identity" = - ] && [ "$release" = 1 ]; then
     printf '%s\n' 'A release requires a Developer ID Application certificate.' >&2; exit 1
 fi
+# Auto-updates: Sparkle from vendor/Sparkle (./release.sh setup). Builds without it have no updater.
+sparkle=vendor/Sparkle/Sparkle.framework
+sparkle_flags=
+if [ -d "$sparkle" ]; then
+    sparkle_flags="-F vendor/Sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks"
+elif [ "$release" = 1 ]; then
+    printf '%s\n' 'A release needs Sparkle for updates: run ./release.sh setup first.' >&2; exit 1
+fi
+if [ "$release" = 1 ] && { [ -z "${YAPPER_BUNDLE_ID:-}" ] || [ -z "${YAPPER_FEED_URL:-}" ]; }; then
+    printf '%s\n' 'A release needs YAPPER_BUNDLE_ID and YAPPER_FEED_URL (use ./release.sh, which reads release.env).' >&2; exit 1
+fi
 staging=$(mktemp -d "$PWD/build/native-stage.XXXXXX")
 app="$staging/Yapper.app"
 bundle="$app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
-swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" native/*.swift -o "$bundle/MacOS/Yapper"
+# shellcheck disable=SC2086
+swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" $sparkle_flags native/*.swift -o "$bundle/MacOS/Yapper"
 # MCP server agents launch to report back (summaries shown under the dictation bubble).
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" mcp/yapper-mcp.swift -o "$bundle/MacOS/yapper-mcp"
 cp native/Info.plist "$bundle/Info.plist"
+if [ "$release" = 1 ]; then
+    # The published app's permanent ID (development builds stay studio.yapper.local) and the
+    # appcast it checks for updates.
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $YAPPER_BUNDLE_ID" -c "Add :SUFeedURL string $YAPPER_FEED_URL" "$bundle/Info.plist"
+fi
+if [ -n "$sparkle_flags" ]; then mkdir -p "$bundle/Frameworks"; ditto "$sparkle" "$bundle/Frameworks/Sparkle.framework"; fi
 cp native/Assets/OnboardingArt.png native/Assets/OnboardingWordmark.svg native/Assets/OnboardingSky.mp4 "$bundle/Resources/"
 cp native/Assets/Figtree.ttf native/Assets/Figtree-OFL.txt "$bundle/Resources/"
 swift -module-cache-path "$PWD/build/swift-cache" native/Assets/generate-icon.swift native/Assets/YapperIcon.svg "$bundle/Resources/YapperIcon.icns"
+# Nested code first, inside out: Sparkle's helpers, then the framework, then yapper-mcp.
+# Notarization needs every program in the app signed with the Developer ID and hardened runtime.
+sign() {
+    if [ "$release" = 1 ]; then codesign --force --sign "$identity" --options runtime --timestamp "$@"
+    else codesign --force --sign "$identity" "$@"; fi
+}
+if [ -n "$sparkle_flags" ]; then
+    nested="$bundle/Frameworks/Sparkle.framework/Versions/B"
+    sign "$nested/XPCServices/Installer.xpc"
+    sign --preserve-metadata=entitlements "$nested/XPCServices/Downloader.xpc"
+    sign "$nested/Autoupdate"
+    sign "$nested/Updater.app"
+    sign "$bundle/Frameworks/Sparkle.framework"
+fi
+sign "$bundle/MacOS/yapper-mcp"
 if [ "$release" = 1 ]; then
     codesign --force --sign "$identity" --options runtime --timestamp --entitlements native/Release.entitlements "$app"
     codesign -dv --verbose=4 "$app" 2>&1 | grep -q '^Authority=Developer ID Application:' || { printf '%s\n' 'Release requires Developer ID Application signing.' >&2; exit 1; }
@@ -42,7 +75,7 @@ else
     if [ "$identity" = - ]; then printf '%s\n' 'Warning: ad-hoc local build; macOS may require permissions again after a rebuild.' >&2; fi
     codesign --force --sign "$identity" "$app"
 fi
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 if [ -d "$PWD/build/Yapper.app" ]; then
     # Keep only the one build being replaced; older copies (~5 MB each) used to pile up forever.
     rm -rf "$PWD"/build/previous.*

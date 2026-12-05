@@ -12,3 +12,5 @@ build/
 *.provisionprofile
 profile.json
 profile.lock
+# Sparkle is fetched by ./release.sh setup (pinned version, checked fingerprint).
+vendor/

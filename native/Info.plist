@@ -18,9 +18,15 @@
 <key>CFBundleURLName</key><string>Yapper sign-in</string>
 <key>CFBundleURLSchemes</key><array><string>yapper</string></array>
 </dict></array>
-<!-- The website's OAuth sign-in (WEBSITE_LOGIN.md). While empty, onboarding skips sign-in. -->
-<key>YapperAuthAuthorizeURL</key><string></string>
-<key>YapperAuthTokenURL</key><string></string>
-<key>YapperAuthUserInfoURL</key><string></string>
-<key>YapperAuthClientID</key><string></string>
+<!-- Sparkle auto-updates. The feed address is added by release.sh, so only release builds
+     update; the public key checks every update was signed with Yapper's key. -->
+<key>SUPublicEDKey</key><string>1rq0o2fSn3srng6XYOnfq/VIxIel0lcHMK1ikqTa+0M=</string>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUAutomaticallyUpdate</key><true/>
+<!-- Sign-in: Auth0 tenant "yapper", native application "Yapper" (WEBSITE_LOGIN.md).
+     The client ID is public; a desktop app has no client secret. -->
+<key>YapperAuthAuthorizeURL</key><string>https://yapper.us.auth0.com/authorize</string>
+<key>YapperAuthTokenURL</key><string>https://yapper.us.auth0.com/oauth/token</string>
+<key>YapperAuthUserInfoURL</key><string>https://yapper.us.auth0.com/userinfo</string>
+<key>YapperAuthClientID</key><string>Zx49aY7I5xTEP802S3MLX3MXM4uOZvBC</string>
 </dict></plist>
