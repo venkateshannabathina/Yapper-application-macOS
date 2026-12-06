@@ -1,32 +1,55 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>Yapper</string>
-<key>CFBundleName</key><string>Yapper</string>
-<key>CFBundleDisplayName</key><string>Yapper</string>
-<key>CFBundleIdentifier</key><string>studio.yapper.local</string>
-<key>CFBundleIconFile</key><string>YapperIcon.icns</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>8</string>
-<key>CFBundleShortVersionString</key><string>0.5</string>
-<key>LSMinimumSystemVersion</key><string>14.0</string>
-<key>NSMicrophoneUsageDescription</key><string>Use your microphone when you start a dictation.</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>Transcribe your dictation using Apple Speech. Some languages require Apple’s online service.</string>
-<key>NSHighResolutionCapable</key><true/>
-<!-- "login via browser": the website sends people back to yapper://auth/callback. -->
-<key>CFBundleURLTypes</key><array><dict>
-<key>CFBundleURLName</key><string>Yapper sign-in</string>
-<key>CFBundleURLSchemes</key><array><string>yapper</string></array>
-</dict></array>
-<!-- Sparkle auto-updates. The feed address is added by release.sh, so only release builds
-     update; the public key checks every update was signed with Yapper's key. -->
-<key>SUPublicEDKey</key><string>1rq0o2fSn3srng6XYOnfq/VIxIel0lcHMK1ikqTa+0M=</string>
-<key>SUEnableAutomaticChecks</key><true/>
-<key>SUAutomaticallyUpdate</key><true/>
-<!-- Sign-in: Auth0 tenant "yapper", native application "Yapper" (WEBSITE_LOGIN.md).
-     The client ID is public; a desktop app has no client secret. -->
-<key>YapperAuthAuthorizeURL</key><string>https://yapper.us.auth0.com/authorize</string>
-<key>YapperAuthTokenURL</key><string>https://yapper.us.auth0.com/oauth/token</string>
-<key>YapperAuthUserInfoURL</key><string>https://yapper.us.auth0.com/userinfo</string>
-<key>YapperAuthClientID</key><string>Zx49aY7I5xTEP802S3MLX3MXM4uOZvBC</string>
-</dict></plist>
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Yapper</string>
+	<key>CFBundleExecutable</key>
+	<string>Yapper</string>
+	<key>CFBundleIconFile</key>
+	<string>YapperIcon.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>studio.yapper.local</string>
+	<key>CFBundleName</key>
+	<string>Yapper</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.6</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Yapper sign-in</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>yapper</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>9</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Use your microphone when you start a dictation.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Transcribe your dictation using Apple Speech. Some languages require Apple’s online service.</string>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUPublicEDKey</key>
+	<string>1rq0o2fSn3srng6XYOnfq/VIxIel0lcHMK1ikqTa+0M=</string>
+	<key>YapperAuthAuthorizeURL</key>
+	<string>https://yapper.us.auth0.com/authorize</string>
+	<key>YapperAuthClientID</key>
+	<string>Zx49aY7I5xTEP802S3MLX3MXM4uOZvBC</string>
+	<key>YapperAuthTokenURL</key>
+	<string>https://yapper.us.auth0.com/oauth/token</string>
+	<key>YapperAuthUserInfoURL</key>
+	<string>https://yapper.us.auth0.com/userinfo</string>
+</dict>
+</plist>

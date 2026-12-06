@@ -85,9 +85,11 @@ check() {
     if [ -d vendor/Sparkle/Sparkle.framework ]; then ok "Sparkle $(cat vendor/Sparkle/VERSION 2>/dev/null)"
     else todo "Sparkle" "Run: ./release.sh setup"; fi
 
+    # Only looks the key up: reading it (generate_keys -p) makes macOS ask for your password.
+    # generate_appcast reads it once per release; choose Always Allow there.
     local key; key=$(info SUPublicEDKey)
-    if [ -n "$key" ] && [ -x vendor/Sparkle/bin/generate_keys ] && [ "$(vendor/Sparkle/bin/generate_keys -p 2>/dev/null)" = "$key" ]; then
-        ok "Update signing key (in your Keychain, matches Info.plist)"
+    if [ -n "$key" ] && security find-generic-password -s "https://sparkle-project.org" -a ed25519 >/dev/null 2>&1; then
+        ok "Update signing key (in your Keychain; SUPublicEDKey is set)"
     else todo "Update signing key" "Run vendor/Sparkle/bin/generate_keys and put the SUPublicEDKey it prints into native/Info.plist."; fi
 
     case "$YAPPER_BUNDLE_ID" in
@@ -164,7 +166,7 @@ release() {
     fi
 
     say "Signing the update with your key and writing the appcast ..."
-    say "(The first time, macOS asks to let generate_appcast use the key: choose Always Allow.)"
+    say "(macOS asks to let generate_appcast use the key: choose Always Allow, and it won't ask again.)"
     vendor/Sparkle/bin/generate_appcast --download-url-prefix "$YAPPER_DOWNLOAD_URL" "$releases"
 
     say "Released Yapper $version. Next: ./release.sh publish, then commit and push the website."
