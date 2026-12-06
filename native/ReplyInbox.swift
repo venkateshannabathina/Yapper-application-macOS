@@ -27,7 +27,8 @@ final class ReplyInbox {
 
     deinit { source?.cancel() }
 
-    private func scan() {
+    /// Also run when Yapper comes to the front: a safety net if a folder event was missed.
+    func scan() {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         for file in files where file.pathExtension == "json" {
             guard let data = try? Data(contentsOf: file),

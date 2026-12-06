@@ -37,6 +37,8 @@ final class Dictation: NSObject {
     /// False while setup or the shortcut editor fills the window: Live's buttons are released.
     private var liveAllowed = false
     private var earbudTaps = true
+    /// Settings is learning which command the earbuds send (`learnEarbudGesture`).
+    private var learningEarbuds = false
     private var earphoneWatch: Timer?
     private var earphonesMissing = 0
     private var doublePress = DoublePress()
@@ -127,12 +129,26 @@ final class Dictation: NSObject {
         liveAllowed=allowed;self.earbudTaps=earbudTaps
         applyLiveInputs()
     }
-    /// Earbud Play/Pause and the wired earphone button belong to Yapper only while Live is on;
-    /// otherwise they keep controlling music.
+    /// The earbud gesture and the wired earphone button belong to Yapper only while Live is on
+    /// (or for a moment while Settings learns the gesture); otherwise they keep controlling music.
     private func applyLiveInputs(){
-        bluetoothEarbuds.setEnabled(liveAllowed && liveOn && earbudTaps)
+        bluetoothEarbuds.setEnabled(learningEarbuds || (liveAllowed && liveOn && earbudTaps))
         shortcuts.setHeadsetEnabled(liveAllowed && liveOn)
     }
+    func setEarbudGesture(_ gesture:BluetoothEarbuds.Gesture){bluetoothEarbuds.gesture=gesture}
+    /// Settings' Learn button: the next command the earphones send becomes Live's gesture. The
+    /// earbuds are listened to just for this, even while Live is off; nothing is dictated.
+    func learnEarbudGesture(_ done:@escaping (BluetoothEarbuds.Gesture?)->Void){
+        guard phase == .idle else{done(nil);return}
+        learningEarbuds=true
+        applyLiveInputs()
+        bluetoothEarbuds.learn{ [weak self] gesture in
+            self?.learningEarbuds=false
+            self?.applyLiveInputs()
+            done(gesture)
+        }
+    }
+    func cancelEarbudLearning(){bluetoothEarbuds.cancelLearning()}
 
     private func toggleBluetoothEarbuds(){
         guard liveOn else{return}
@@ -272,10 +288,10 @@ final class Dictation: NSObject {
                 DispatchQueue.main.async {
                     guard let self, self.generation == id else { return }
                     if status == .authorized { self.checkMicrophone(id) }
-                    else { self.fail("Allow Speech Recognition in System Settings, then try again.") }
+                    else { self.fail("Allow Speech Recognition in System Settings, then try again.", pill: "Allow speech access") }
                 }
             }
-        default: fail("Allow Speech Recognition in System Settings, then try again.")
+        default: fail("Allow Speech Recognition in System Settings, then try again.", pill: "Allow speech access")
         }
     }
 
@@ -287,17 +303,17 @@ final class Dictation: NSObject {
                 DispatchQueue.main.async {
                     guard let self, self.generation == id else { return }
                     if permitted { self.beginRecording(id) }
-                    else { self.fail("Allow Microphone in System Settings, then try again.") }
+                    else { self.fail("Allow Microphone in System Settings, then try again.", pill: "Allow mic access") }
                 }
             }
-        default: fail("Allow Microphone in System Settings, then try again.")
+        default: fail("Allow Microphone in System Settings, then try again.", pill: "Allow mic access")
         }
     }
 
     private func beginRecording(_ id: UUID) {
         guard let service = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier)),
               service.isAvailable else {
-            fail("Speech recognition is unavailable. Check the language and network, then try again.")
+            fail("Speech recognition is unavailable. Check the language and network, then try again.", pill: "Speech unavailable")
             return
         }
         let segments = SpeechSegments()
@@ -322,7 +338,7 @@ final class Dictation: NSObject {
         let tapOnLocalMic = trigger == .bluetoothEarbuds && chosen?.isBluetooth != true
         guard let device = tapOnLocalMic ? Microphones.bluetoothGestureInput(preferredUID: microphoneUID) : chosen,
               let microphone = LocalMicrophoneCapture(uid: device.uid, receive: receive) else {
-            fail("The selected microphone is unavailable. Choose another microphone in Settings.")
+            fail("The selected microphone is unavailable. Choose another microphone in Settings.", pill: "Mic unavailable")
             return
         }
         // Mic gone mid-sentence (earbuds back in the case, a USB mic unplugged): transcribe what
@@ -336,7 +352,7 @@ final class Dictation: NSObject {
         localMicrophone = microphone
         log.notice("Dictation recording from \(device.name, privacy: .public)")
         guard microphone.start() else {
-            fail("The microphone could not start. Check the input device and try again.")
+            fail("The microphone could not start. Check the input device and try again.", pill: "Mic didn't start")
             return
         }
         phase = .recording
@@ -371,6 +387,8 @@ final class Dictation: NSObject {
 
     private func processNextChunk() {
         guard phase == .recording || phase == .processing, activeChunk == nil else { return }
+        // Silence never reaches the recognizer: on a quiet room it invents a word ("No").
+        while let next = pendingChunks.first, !next.meaningful { pendingChunks.removeFirst() }
         guard !pendingChunks.isEmpty else {
             if phase == .processing { deliverAssembled() }
             return
@@ -454,7 +472,8 @@ final class Dictation: NSObject {
         let id = generation
         let missing = failedChunks
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            fail("No speech was recognized. Try again.")
+            if capture?.heardSpeech == true { fail("No speech was recognized. Try again.", pill: "Didn't catch that") }
+            else { endUnheard() }
             return
         }
         resetSession()
@@ -529,11 +548,25 @@ final class Dictation: NSObject {
         shortcuts.releaseEscape()
     }
 
-    private func fail(_ detail: String) {
+    /// `pill` is the short reason shown on the recording bar for a moment; the bar is the only
+    /// place a failed dictation is visible when Yapper's window isn't in front.
+    private func fail(_ detail: String, pill: String) {
+        log.notice("Dictation failed: \(detail, privacy: .public)")
         resetSession()
         target = nil
-        recordingBar.show(.resting)
+        recordingBar.flash(pill)
         onState("error", detail)
+    }
+
+    /// Nothing was said: an accidental tap, or the shortcut held in silence. Type nothing.
+    /// A quick tap just ends; a longer silent hold says why nothing was typed.
+    private func endUnheard() {
+        let brief = (capture?.recordedSeconds ?? 0) < 0.6
+        log.notice("No speech heard; nothing typed")
+        resetSession()
+        target = nil
+        if brief { recordingBar.show(.resting) } else { recordingBar.flash("Didn't catch that") }
+        onState("idle", "")
     }
 
     private func reserveEscape() {

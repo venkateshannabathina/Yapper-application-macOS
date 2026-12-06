@@ -10,7 +10,7 @@ struct PrivacyPage: View {
             SettingsCard {
                 SettingsRow(title: "Keep history",
                             hint: model.saveHistory
-                                ? "Your transcripts stay on this Mac. Nothing is uploaded."
+                                ? "Your transcripts are saved only on this Mac."
                                 : "New transcripts aren't saved anywhere.") {
                     Toggle("Keep history", isOn: Binding(get: { model.saveHistory },
                                                          set: { model.setHistory($0) }))

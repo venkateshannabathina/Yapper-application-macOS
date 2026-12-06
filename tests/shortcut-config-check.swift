@@ -82,6 +82,27 @@ import Carbon
         headset.receive(false)
         headset.receive(false)
         assert(headsetDown==1 && headsetUp==1)
+
+        // Only real earphone remotes are claimed. The first two are this Mac's USB mouse and the
+        // media-key interface of its USB keyboard, which the old matching seized (mouse froze).
+        typealias U=HeadsetRemote.Usage
+        let mics=["MacBook Pro Microphone","EarPods"]
+        let mouse=HeadsetRemote(name:"",transport:"USB",usages:[U(page:1,usage:2),U(page:1,usage:1),U(page:1,usage:6),U(page:12,usage:1),U(page:0xFF00,usage:1)])
+        let keyboard=HeadsetRemote(name:"USB Keyboard",transport:"USB",usages:[U(page:1,usage:128),U(page:12,usage:1),U(page:0xFF00,usage:1),U(page:1,usage:6)])
+        assert(!mouse.isHeadsetRemote(audioInputs:mics) && !keyboard.isHeadsetRemote(audioInputs:mics))
+        let jack=HeadsetRemote(name:"Headset",transport:"Audio",usages:[U(page:12,usage:1)])
+        assert(jack.isHeadsetRemote(audioInputs:[]))
+        let earPods=HeadsetRemote(name:"EarPods",transport:"USB",usages:[U(page:12,usage:1),U(page:0xFF00,usage:3)])
+        assert(earPods.isHeadsetRemote(audioInputs:mics) && !earPods.isHeadsetRemote(audioInputs:["MacBook Pro Microphone"]))
+        let usbHeadset=HeadsetRemote(name:"Jabra Evolve 20",transport:"USB",usages:[U(page:12,usage:1),U(page:11,usage:5)])
+        assert(usbHeadset.isHeadsetRemote(audioInputs:[]))
+        let typeC=HeadsetRemote(name:"USB-C Earphones",transport:"USB",usages:[U(page:12,usage:1)])
+        assert(typeC.isHeadsetRemote(audioInputs:["USB-C Earphones (Microphone)"]))
+        let knob=HeadsetRemote(name:"Volume Knob",transport:"USB",usages:[U(page:12,usage:1)])
+        assert(!knob.isHeadsetRemote(audioInputs:mics))
+        let bluetooth=HeadsetRemote(name:"headsu",transport:"Bluetooth",usages:[U(page:12,usage:1)])
+        assert(!bluetooth.isHeadsetRemote(audioInputs:["headsu"]))
+        print("PASS headset remotes: mouse and keyboard never claimed; jack, USB headsets and USB-C earphones are")
         print("PASS shortcuts: legacy JSON, standalone left/right modifiers, aggregate external keyboard flags, live chord/release capture, registered hold/toggle and suspension")
         print("PASS headset: one start and stop for a complete press despite duplicate reports")
     }

@@ -16,6 +16,7 @@ final class RecordingBar {
     /// The ring's red button: Live dictate on or off.
     private let live: () -> Void
     private var timer: Timer?
+    private var tickInterval = BarMotion.frameInterval
     private var envelope = FlowBarEnvelope()
     private var mode: Mode = .resting
     private var enabled = false
@@ -191,6 +192,16 @@ final class RecordingBar {
         return IslandNotice.contentAlpha(opening:time-noticeShown,delay:noticeDelay)
     }
 
+    /// Shows a short note on the bar ("Didn't catch that"), then returns it to rest, unless
+    /// something else (a new dictation) has taken the bar over in the meantime.
+    func flash(_ text: String, for seconds: Double = 1.8) {
+        show(.message(text))
+        DispatchQueue.main.asyncAfter(deadline:.now()+seconds) { [weak self] in
+            guard let self, self.mode == .message(text) else{return}
+            self.show(.resting)
+        }
+    }
+
     func show(_ next: Mode) {
         guard next != mode || deferredIdle else { refreshVisibility();return }
         let time=now
@@ -227,7 +238,10 @@ final class RecordingBar {
             dimmed.waveform=0.4;dimmed.microphone=0;dimmed.ring=0
             animate(dimmed,at:time)
         case .message(let text):
-            animate(BarAppearance(length:max(116,Double(text.count*7+18)),thickness:30,darkness:1),at:time)
+            // The text is always upright, so on a side dock the bar grows outward from the edge.
+            let width=BarSurface.messageWidth(text)
+            let alongEdge=edge == .bottom || edge == .top
+            animate(BarAppearance(length:alongEdge ? width:30,thickness:alongEdge ? 30:width,darkness:1),at:time)
         }
         view.mode=next
         refreshVisibility()
@@ -265,11 +279,17 @@ final class RecordingBar {
             place(on:screen(at:NSEvent.mouseLocation))
             window.orderFrontRegardless()
         }
-        if timer == nil {
-            let timer=Timer(timeInterval:BarMotion.frameInterval,repeats:true) { [weak self] _ in self?.advance() }
-            RunLoop.main.add(timer,forMode:.common);self.timer=timer
-        }
+        if timer == nil { tick(every:BarMotion.frameInterval) }
         advance()
+    }
+    /// Animating, the bar redraws every frame. At rest it only watches for the pointer, which
+    /// 20 checks a second does without keeping the Mac awake 60 times a second for nothing.
+    private func tick(every interval: TimeInterval) {
+        guard timer == nil || interval != tickInterval else{return}
+        timer?.invalidate()
+        tickInterval=interval
+        let timer=Timer(timeInterval:interval,repeats:true) { [weak self] _ in self?.advance() }
+        RunLoop.main.add(timer,forMode:.common);self.timer=timer
     }
     private func screen(at point: NSPoint) -> NSScreen? {
         NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
@@ -306,7 +326,7 @@ final class RecordingBar {
             processingSpinnerStarted=true
             animate(.processing,at:time)
         }
-        if dragPhase != .idle { advanceDrag(at:time);return }
+        if dragPhase != .idle { tick(every:BarMotion.frameInterval);advanceDrag(at:time);return }
         let mouse=NSEvent.mouseLocation
         if !view.pressed && hoverBegan == nil && notices.showing == nil { place(on:screen(at:mouse)) }
         let local=window.convertPoint(fromScreen:mouse)
@@ -362,8 +382,14 @@ final class RecordingBar {
         let hit=notices.showing == nil && mode == .resting && hoverBegan == nil
             ? transition.settled(at:time) && view.idleContains(local)
             : view.interactionContains(local)
-        window.ignoresMouseEvents = !view.pressed && !hit
+        let ignore = !view.pressed && !hit
+        if window.ignoresMouseEvents != ignore { window.ignoresMouseEvents=ignore }
         view.updateDrawing()
+        // A notice, Live's blink and the red fading in or out animate while the pill rests.
+        let resting=mode == .resting && hoverBegan == nil && !view.pressed && !deferredIdle
+            && tooltip == nil && transition.settled(at:time)
+            && notices.showing == nil && !blinking(at:time) && time-tintTime >= 0.2
+        tick(every:resting ? 1.0/20 : BarMotion.frameInterval)
     }
     private var interactiveRecording: Bool {
         if case .listening(let handsFree)=mode { return handsFree }

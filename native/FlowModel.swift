@@ -107,6 +107,10 @@ final class FlowModel: ObservableObject {
     func saveLanguages(_ languages:[String],active:String){guard languages.contains(active) else{return};if change({p in var s=p["settings"] as? [String:Any] ?? [:];s["preferredLanguages"]=languages;s["locale"]=active;p["settings"]=s}){onConfig()}}
     var shortcutConfig:ShortcutConfiguration{ShortcutConfiguration(settings:settings)}
     var bluetoothEarbudsEnabled:Bool{settings["bluetoothEarbudsEnabled"] as? Bool ?? true}
+    var earbudGesture:BluetoothEarbuds.Gesture{BluetoothEarbuds.Gesture(rawValue:settings["earbudGesture"] as? String ?? "") ?? .playPause}
+    /// Learns which command the user's earphones send (see BluetoothEarbuds.learn); set by Host.
+    var onLearnEarbuds:(@escaping (BluetoothEarbuds.Gesture?)->Void)->Void = { $0(nil) }
+    var onCancelEarbudLearning:()->Void = {}
     /// The pill's notices when earphones connect or go, or the sound moves (Settings → Voice).
     var deviceNotices:Bool{settings["deviceNotices"] as? Bool ?? true}
     var showBar:Bool{settings["showBar"] as? Bool ?? true}

@@ -9,6 +9,33 @@ struct ModesPage: View {
     @State private var earphonesElsewhere = false
 
     private var busy: Bool { model.recording || model.waiting }
+    @State private var learning = false
+    @State private var learned: String?
+
+    /// Which earphones are connected and which of their buttons dictates.
+    private var earphonesHint: String {
+        if learning { return "Press or tap your earphones the way you want to start talking in Live." }
+        if let learned { return learned }
+        guard let name = BluetoothEarbuds.connectedName() else {
+            return "Connect Bluetooth earphones, then Learn picks up whichever button they send."
+        }
+        return "\(name): \(model.earbudGesture.label) starts and stops talking in Live. Earphones differ; Learn picks up yours."
+    }
+
+    private func learn() {
+        learning = true; learned = nil
+        model.onLearnEarbuds { gesture in
+            learning = false
+            if let gesture {
+                model.setSetting("earbudGesture", gesture.rawValue)
+                learned = "Learned: \(gesture.label) now starts and stops talking in Live."
+            } else {
+                learned = BluetoothEarbuds.connectedName() == nil
+                    ? "No earphones found. Connect them to this Mac, then try again."
+                    : "Nothing came through. Press or tap once more after choosing Learn."
+            }
+        }
+    }
 
     private func names(_ list: [ShortcutBinding]) -> String {
         list.isEmpty ? "none" : list.map { $0.isFn ? "Fn" : $0.display }.joined(separator: " / ")
@@ -72,11 +99,16 @@ struct ModesPage: View {
                         .disabled(!model.liveOn && earphones == nil)
                 }
                 SettingsRow(title: "Double-tap earbuds",
-                            hint: "While Live is on, Play/Pause on your earbuds starts and stops talking. Off, it stays with your music.") {
+                            hint: "While Live is on, \(model.earbudGesture.label) on your earbuds starts and stops talking. Off, it stays with your music.") {
                     Toggle("Double-tap earbuds", isOn: Binding(get: { model.bluetoothEarbudsEnabled },
                                                                set: { model.setSetting("bluetoothEarbudsEnabled", $0) }))
                         .labelsHidden().toggleStyle(.switch)
                         .disabled(busy)
+                }
+                SettingsRow(title: "Earphone button", hint: earphonesHint) {
+                    Button(learning ? "Listening…" : "Learn", action: learn)
+                        .buttonStyle(SoftButtonStyle())
+                        .disabled(busy || learning || !model.bluetoothEarbudsEnabled)
                 }
                 SettingsRow(title: "Send automatically",
                             hint: "Presses send for you once Live has pasted what you said.") {
@@ -99,6 +131,7 @@ struct ModesPage: View {
         .onChange(of: model.liveOn) { _, _ in refreshEarphones() }
         // Earphones plugged in or put away while this page is open.
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in refreshEarphones() }
+        .onDisappear { if learning { model.onCancelEarbudLearning() } }
         // Yapper's real editor: editShortcuts() suspends live shortcuts and opens this;
         // endShortcutEditing() restores them if the user closes without saving.
         .sheet(isPresented: $model.shortcutEditorOpen, onDismiss: model.endShortcutEditing) {

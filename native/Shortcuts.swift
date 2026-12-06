@@ -1,56 +1,148 @@
 import AppKit
 import Carbon
 import ApplicationServices
+import CoreAudio
 import IOKit.hid
 import os
 
-/// Claim dedicated wired headset remotes so macOS does not invoke media or
-/// Siri for the middle button. Relay the two volume buttons to macOS.
+/// What a HID device says about itself: enough to tell a headset remote from a mouse or keyboard.
+struct HeadsetRemote: Equatable {
+    struct Usage: Hashable { let page: Int; let usage: Int }
+    let name: String
+    let transport: String
+    let usages: [Usage]
+
+    /// A remote is claimed exclusively, so its buttons reach no other app. Only a dedicated
+    /// earphone remote may be: the Mac's headphone-jack remote, or a wired USB headset or pair of
+    /// USB-C earphones. Anything with a pointer, keys or a game pad (Generic Desktop, Keyboard,
+    /// Digitizer pages) never is, even when it also has media keys, or it would stop working.
+    /// `audioInputs` are the microphones connected now: USB-C earphones name theirs the same.
+    func isHeadsetRemote(audioInputs: @autoclosure () -> [String]) -> Bool {
+        guard usages.contains(Usage(page: 12, usage: 1)) else { return false }
+        // Consumer, Telephony and LED collections and vendor ones only.
+        guard usages.allSatisfy({ [8, 11, 12].contains($0.page) || $0.page >= 0xFF00 }) else { return false }
+        switch transport {
+        case "Audio": return true
+        case "USB":
+            if usages.contains(where: { $0.page == 11 }) { return true }   // a headset's call button
+            return Self.sameProduct(name, audioInputs())
+        default: return false   // Bluetooth earphones are handled by BluetoothEarbuds
+        }
+    }
+
+    static func sameProduct(_ name: String, _ inputs: [String]) -> Bool {
+        func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let mine = key(name)
+        guard mine.count >= 4 else { return false }
+        return inputs.contains { input in
+            let other = key(input)
+            return other.count >= 4 && (other.contains(mine) || mine.contains(other))
+        }
+    }
+}
+
+extension HeadsetRemote {
+    init(_ device: IOHIDDevice) {
+        func property(_ key: String) -> Any? { IOHIDDeviceGetProperty(device, key as CFString) }
+        let pairs = property(kIOHIDDeviceUsagePairsKey) as? [[String: Any]] ?? []
+        self.init(name: property(kIOHIDProductKey) as? String ?? "",
+                  transport: property(kIOHIDTransportKey) as? String ?? "",
+                  usages: pairs.compactMap { pair in
+                      guard let page = pair[kIOHIDDeviceUsagePageKey] as? Int,
+                            let usage = pair[kIOHIDDeviceUsageKey] as? Int else { return nil }
+                      return Usage(page: page, usage: usage)
+                  })
+    }
+}
+
+/// Claim wired headset remotes so macOS does not invoke media or Siri for the middle button.
+/// Relay the two volume buttons to macOS.
+///
+/// Every device is checked in code (`HeadsetRemote`) before it is claimed. IOKit's own matching
+/// can't be trusted with that: it ignores the product name, so matching on "EarPods" used to
+/// claim any USB mouse or keyboard with a media-key interface, and the mouse stopped working
+/// for as long as Yapper ran.
 final class HeadsetButtonMonitor {
     private let log=Logger(subsystem:"studio.yapper.local",category:"HeadsetButton")
     private var manager:IOHIDManager?
+    private var claimed:[IOHIDDevice]=[]
+    private var audioDevicesChanged:AudioObjectPropertyListenerBlock?
     private var pressed=Set<UInt64>()
     private var volumePressed=Set<UInt32>()
     private var volumeRepeat:Timer?
     var onDown:()->Void={}
     var onUp:()->Void={}
     var onDisconnect:()->Void={}
+    private static let buttons=[205,207,233,234].map{[kIOHIDElementUsagePageKey:12,kIOHIDElementUsageKey:$0]}
+    private static func devicesAddress()->AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector:kAudioHardwarePropertyDevices,mScope:kAudioObjectPropertyScopeGlobal,mElement:kAudioObjectPropertyElementMain)
+    }
 
     func start() {
         guard manager==nil else{return}
         // Do not claim a headset if we cannot relay its volume keys.
         guard CGPreflightPostEventAccess() else{return}
-        let hid=IOHIDManagerCreate(kCFAllocatorDefault,0)
-        let devices:[[String:Any]]=[
-            [kIOHIDDeviceUsagePageKey:12,kIOHIDDeviceUsageKey:1,kIOHIDTransportKey:"Audio",kIOHIDProductKey:"Headset"],
-            [kIOHIDDeviceUsagePageKey:12,kIOHIDDeviceUsageKey:1,kIOHIDTransportKey:"USB",kIOHIDProductKey:"EarPods"]
-        ]
-        IOHIDManagerSetDeviceMatchingMultiple(hid,devices as CFArray)
-        let usages=[205,207,233,234].map{[kIOHIDElementUsagePageKey:12,kIOHIDElementUsageKey:$0]}
-        IOHIDManagerSetInputValueMatchingMultiple(hid,usages as CFArray)
+        // Candidates only: every device with a media-control collection. Nothing is opened here;
+        // `consider` opens the ones that are really headset remotes.
+        let hid=IOHIDManagerCreate(kCFAllocatorDefault,IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerSetDeviceMatching(hid,[kIOHIDDeviceUsagePageKey:12,kIOHIDDeviceUsageKey:1] as CFDictionary)
         let context=Unmanaged.passUnretained(self).toOpaque()
-        IOHIDManagerRegisterInputValueCallback(hid,{ context,result,_,value in
+        IOHIDManagerRegisterDeviceMatchingCallback(hid,{ context,_,_,device in
+            guard let context else{return}
+            Unmanaged<HeadsetButtonMonitor>.fromOpaque(context).takeUnretainedValue().consider(device)
+        },context)
+        IOHIDManagerRegisterDeviceRemovalCallback(hid,{ context,_,_,device in
+            guard let context else{return}
+            Unmanaged<HeadsetButtonMonitor>.fromOpaque(context).takeUnretainedValue().removed(device)
+        },context)
+        IOHIDManagerScheduleWithRunLoop(hid,CFRunLoopGetMain(),CFRunLoopMode.commonModes.rawValue)
+        manager=hid
+        // USB-C earphones' microphone can register a moment after their buttons: look again then.
+        let listener:AudioObjectPropertyListenerBlock={ [weak self] _,_ in self?.reconsider() }
+        var address=Self.devicesAddress()
+        if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject),&address,.main,listener)==noErr {
+            audioDevicesChanged=listener
+        }
+    }
+
+    private func consider(_ device:IOHIDDevice) {
+        guard !claimed.contains(where:{CFEqual($0,device)}) else{return}
+        let remote=HeadsetRemote(device)
+        guard remote.isHeadsetRemote(audioInputs:Microphones.devices().map(\.name)) else{return}
+        let status=IOHIDDeviceOpen(device,IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+        guard status==kIOReturnSuccess else {
+            log.error("Headset remote \(remote.name,privacy:.public) could not be opened: \(status)")
+            return
+        }
+        IOHIDDeviceSetInputValueMatchingMultiple(device,Self.buttons as CFArray)
+        IOHIDDeviceRegisterInputValueCallback(device,{ context,result,_,value in
             guard result==kIOReturnSuccess,let context else{return}
             let element=IOHIDValueGetElement(value)
             guard IOHIDElementGetUsagePage(element)==12 else{return}
             let usage=IOHIDElementGetUsage(element)
             let source=IOHIDDeviceGetService(IOHIDElementGetDevice(element))
             Unmanaged<HeadsetButtonMonitor>.fromOpaque(context).takeUnretainedValue().handle(usage:usage,down:IOHIDValueGetIntegerValue(value) != 0,source:source)
-        },context)
-        IOHIDManagerRegisterDeviceRemovalCallback(hid,{ context,_,_,_ in
-            guard let context else{return}
-            Unmanaged<HeadsetButtonMonitor>.fromOpaque(context).takeUnretainedValue().disconnected()
-        },context)
-        IOHIDManagerScheduleWithRunLoop(hid,CFRunLoopGetMain(),CFRunLoopMode.commonModes.rawValue)
-        let status=IOHIDManagerOpen(hid,IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
-        guard status==kIOReturnSuccess else {
-            IOHIDManagerUnscheduleFromRunLoop(hid,CFRunLoopGetMain(),CFRunLoopMode.commonModes.rawValue)
-            log.error("Headset controller open failed: \(status)")
-            return
-        }
-        manager=hid
-        let count=(IOHIDManagerCopyDevices(hid) as? Set<IOHIDDevice>)?.count ?? 0
-        log.info("Headset remote claimed with \(count) matching device(s)")
+        },Unmanaged.passUnretained(self).toOpaque())
+        IOHIDDeviceScheduleWithRunLoop(device,CFRunLoopGetMain(),CFRunLoopMode.commonModes.rawValue)
+        claimed.append(device)
+        log.info("Headset remote claimed: \(remote.name,privacy:.public) (\(remote.transport,privacy:.public))")
+    }
+
+    private func reconsider() {
+        guard let manager else{return}
+        for device in IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> ?? [] {consider(device)}
+    }
+
+    private func release(_ device:IOHIDDevice) {
+        IOHIDDeviceUnscheduleFromRunLoop(device,CFRunLoopGetMain(),CFRunLoopMode.commonModes.rawValue)
+        IOHIDDeviceClose(device,IOOptionBits(kIOHIDOptionsTypeNone))
+    }
+
+    private func removed(_ device:IOHIDDevice) {
+        guard let index=claimed.firstIndex(where:{CFEqual($0,device)}) else{return}
+        release(claimed.remove(at:index))
+        log.info("Headset remote disconnected")
+        disconnected()
     }
 
     func handle(usage:UInt32,down:Bool,source:UInt32=0) {
@@ -111,8 +203,13 @@ final class HeadsetButtonMonitor {
     func stop() {
         guard let manager else{return}
         disconnected()
+        claimed.forEach(release);claimed.removeAll()
         IOHIDManagerUnscheduleFromRunLoop(manager,CFRunLoopGetMain(),CFRunLoopMode.commonModes.rawValue)
-        IOHIDManagerClose(manager,0)
+        if let audioDevicesChanged {
+            var address=Self.devicesAddress()
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject),&address,.main,audioDevicesChanged)
+        }
+        audioDevicesChanged=nil
         self.manager=nil
     }
 

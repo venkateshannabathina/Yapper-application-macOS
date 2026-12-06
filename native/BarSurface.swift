@@ -84,6 +84,11 @@ final class BarSurface: NSView {
         addSubview(cancelButton);addSubview(finishButton);addSubview(noticeButton)
         cancelButton.isHidden=true;finishButton.isHidden=true;noticeButton.isHidden=true
     }
+    static let messageFont = NSFont.systemFont(ofSize:11,weight:.medium)
+    /// The bar's length for a short note: the text plus room for the capsule's round ends.
+    static func messageWidth(_ text: String) -> Double {
+        max(116,Double(ceil((text as NSString).size(withAttributes:[.font:messageFont]).width))+28)
+    }
     @objc private func noticeClicked() { onAction(.noticeButton) }
     @objc private func cancelClicked() { onAction(.cancel) }
     @objc private func finishClicked() { onAction(.finish) }
@@ -260,7 +265,7 @@ final class BarSurface: NSView {
             }
         }
         if case .message(let message)=mode {
-            drawText(message,center:body.center,font:.systemFont(ofSize:11,weight:.medium))
+            drawText(message,center:body.center,font:Self.messageFont)
         }
         if let notice,noticeAlpha>0.001 {
             // Clipped to the pill, so the growing shape reveals the content.

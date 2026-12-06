@@ -44,6 +44,27 @@ import AVFoundation
         assert(SegmentTranscript.merge("Yes.", "Yes.", overlapping: false) == "Yes. Yes.")
         assert(SegmentTranscript.merge("", "A final segment.", overlapping: false) == "A final segment.")
         assert(capture.drain().isEmpty && !capture.append(input))
+
+        // An accidental tap or a silent hold must never reach the recognizer (it typed "No").
+        // Each step is 0.1 s of audio at a constant level.
+        func recording(_ steps: [(level: Float, tenths: Int)]) -> (heard: Bool, chunks: [SpeechSegments.Chunk], seconds: Double) {
+            let segments = SpeechSegments()
+            for step in steps {
+                let data = input.floatChannelData![0]
+                for j in 0..<1600 { data[j] = j % 2 == 0 ? step.level : -step.level }
+                for _ in 0..<step.tenths { _ = segments.append(input) }
+            }
+            segments.finish()
+            return (segments.heardSpeech, segments.drain(), segments.recordedSeconds)
+        }
+        let silentHold = recording([(0.002, 15)])            // a quiet room, 1.5 s
+        assert(!silentHold.heard && silentHold.chunks.allSatisfy { !$0.meaningful })
+        assert(abs(silentHold.seconds - 1.5) < 0.0001)
+        let keyClick = recording([(0.001, 3), (0.05, 1), (0.001, 3)])   // a click under 0.15 s
+        assert(!keyClick.heard && keyClick.chunks.allSatisfy { !$0.meaningful })
+        let shortWord = recording([(0.001, 3), (0.03, 3), (0.001, 2)])  // "No." said for real
+        assert(shortWord.heard && shortWord.chunks.contains { $0.meaningful })
+        print("PASS: silence and key clicks are not speech; a short spoken word is.")
         print("PASS: 185 seconds (2,960,000 samples) preserved in \(chunks.count) ordered chunks, including silence, overlap, final flush and buffer ownership.")
     }
 }

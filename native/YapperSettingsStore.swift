@@ -60,16 +60,27 @@ final class YapperSettingsStore {
     var connectedAgents: Set<String> { didSet { save("connectedAgents", Array(connectedAgents)) } }
     var summaryStyle: SummaryStyle { didSet { save("summaryStyle", summaryStyle.rawValue) } }
     var readAloud: ReadAloud { didSet { save("readAloud", readAloud.rawValue) } }
+    /// The voice summaries are read in: "" (Automatic), "edge:<Edge voice>", or a Mac voice's
+    /// identifier (see ReadingVoice).
+    var readingVoice: String { didSet { save("readingVoice", readingVoice) } }
+    /// How it reads: percent faster or slower, Hz higher or lower, and loudness.
+    var readingRate: Int { didSet { save("readingRate", readingRate) } }
+    var readingPitch: Int { didSet { save("readingPitch", readingPitch) } }
+    var readingVolume: Double { didSet { save("readingVolume", readingVolume) } }
+    static let readingRates = -50...50
+    static let readingPitches = -50...50
+    static let readingVolumes = 0.1...1.0
 
     // MARK: Persistence (through FlowModel)
     @ObservationIgnored private weak var model: FlowModel?
     /// True while values are being loaded from the profile, so loading doesn't write them back.
     @ObservationIgnored private var loading = false
-    private static let keys = ["autoSend", "sendKey", "silenceStop", "sounds", "connectedAgents", "summaryStyle", "readAloud"]
+    private static let keys = ["autoSend", "sendKey", "silenceStop", "sounds", "connectedAgents", "summaryStyle", "readAloud", "readingVoice"]
 
     private init() {
         autoSend = true; sendKey = .returnKey; silenceStop = .off; sounds = true
-        connectedAgents = []; summaryStyle = .adhd; readAloud = .handsFreeOnly
+        connectedAgents = []; summaryStyle = .adhd; readAloud = .handsFreeOnly; readingVoice = ""
+        readingRate = 0; readingPitch = 0; readingVolume = 1
     }
 
     /// Connects the store to the profile. Values saved by earlier versions in UserDefaults are
@@ -91,6 +102,10 @@ final class YapperSettingsStore {
         connectedAgents = Set(s["connectedAgents"] as? [String] ?? [])
         summaryStyle = SummaryStyle(rawValue: s["summaryStyle"] as? String ?? "") ?? .adhd
         readAloud = ReadAloud(rawValue: s["readAloud"] as? String ?? "") ?? .handsFreeOnly
+        readingVoice = s["readingVoice"] as? String ?? ""
+        readingRate = (s["readingRate"] as? Int ?? 0).clamped(to: Self.readingRates)
+        readingPitch = (s["readingPitch"] as? Int ?? 0).clamped(to: Self.readingPitches)
+        readingVolume = (s["readingVolume"] as? Double ?? 1).clamped(to: Self.readingVolumes)
     }
 
     private func save(_ key: String, _ value: Any) {
@@ -105,4 +120,8 @@ final class YapperSettingsStore {
         if connectedAgents.contains(agent.rawValue) { connectedAgents.remove(agent.rawValue) }
         else { connectedAgents.insert(agent.rawValue) }
     }
+}
+
+extension Comparable {
+    func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
 }

@@ -14,7 +14,8 @@ final class SpeechSegments {
     struct Chunk {
         let pieces: [Piece]
         let overlap: Double
-        var meaningful: Bool { pieces.contains { $0.rms > 0.004 } }
+        /// Holds enough voice to be worth recognizing (see `VoiceActivity`).
+        var meaningful: Bool { VoiceActivity.voicedSeconds(pieces) >= VoiceActivity.minimumSpeech }
         var seconds: Double { pieces.reduce(0) { $0 + $1.seconds } }
     }
     private let lock = NSLock()
@@ -24,6 +25,12 @@ final class SpeechSegments {
     private var overlap = 0.0
     private var quiet = 0.0
     private var closed = false
+    private var recorded = 0.0
+    private var voiced = 0.0
+    /// Whether anything louder than a quiet room was heard for long enough to be speech.
+    var heardSpeech: Bool { lock.lock(); defer { lock.unlock() }; return voiced >= VoiceActivity.minimumSpeech }
+    /// Everything recorded so far, in seconds.
+    var recordedSeconds: Double { lock.lock(); defer { lock.unlock() }; return recorded }
     private let maxSeconds: Double
     private let minSeconds: Double
     private let overlapSeconds: Double
@@ -55,6 +62,8 @@ final class SpeechSegments {
         guard !closed else { return false }
         current.append(piece)
         duration += piece.seconds
+        recorded += piece.seconds
+        if piece.rms >= VoiceActivity.speechLevel { voiced += piece.seconds }
         quiet = piece.rms < 0.008 ? quiet + piece.seconds : 0
         let atPause = duration >= minSeconds && quiet >= 0.65
         let atLimit = duration >= maxSeconds
@@ -93,6 +102,19 @@ final class SpeechSegments {
         duration = tailDuration
         overlap = tailDuration
         quiet = 0
+    }
+}
+
+/// Tells speech from silence by level. Silence must never reach the recognizer: given only a
+/// quiet room, Apple's Speech tends to invent a short word ("No"), which then got typed.
+/// Speech at a normal distance is about −35 to −20 dBFS; a quiet room or a laptop fan sits
+/// below −50. A key click or a microphone's start-up pop lasts well under 0.15 s.
+enum VoiceActivity {
+    /// About −44 dBFS.
+    static let speechLevel: Float = 0.006
+    static let minimumSpeech: Double = 0.15
+    static func voicedSeconds(_ pieces: [SpeechSegments.Piece]) -> Double {
+        pieces.reduce(0) { $1.rms >= speechLevel ? $0 + $1.seconds : $0 }
     }
 }
 

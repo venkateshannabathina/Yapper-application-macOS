@@ -18,7 +18,7 @@ permission or a decision). The user may be away from the screen, so keep both br
 
 let reportTool: [String: Any] = [
     "name": "report",
-    "description": "Send the user a short summary of what you did for a Yapper request. Call once, when the request tagged (Yapper #id) is finished or blocked.",
+    "description": "Send the user a short summary of what you did for a Yapper request. Whenever a user message ends with a tag like (Yapper #7F3A), call this once when that request is finished or blocked: the user may be away from the screen and only hears back through this.",
     "inputSchema": [
         "type": "object",
         "properties": [
@@ -42,11 +42,24 @@ func toolText(_ id: Any, _ text: String, isError: Bool = false) {
     result(id, ["content": [["type": "text", "text": text]], "isError": isError])
 }
 
+/// The id from the tag, however the agent passed it: "7F3A", "#7f3a", "Yapper #7F3A", or a
+/// number. Ids are short hex strings Yapper generated; anything else can't name a file safely.
+func requestID(_ value: Any?) -> String? {
+    let text: String
+    if let string = value as? String { text = string }
+    else if let number = value as? NSNumber { text = number.stringValue }
+    else { return nil }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let tagged = trimmed.range(of: #"#\s*[0-9A-Fa-f]{4,16}\b"#, options: .regularExpression)
+        .map { String(trimmed[$0]).filter(\.isHexDigit) }
+    let id = tagged ?? trimmed
+    guard (4...16).contains(id.count), id.allSatisfy(\.isHexDigit) else { return nil }
+    return id.uppercased()
+}
+
 func report(_ args: [String: Any]) throws -> String {
-    let raw = (args["request_id"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "# ").union(.whitespaces))
-    // Ids are short hex strings Yapper generated; anything else can't name a file safely.
-    guard !raw.isEmpty, raw.count <= 16, raw.allSatisfy({ $0.isHexDigit }) else {
-        throw NSError(domain: "yapper", code: 1, userInfo: [NSLocalizedDescriptionKey: "request_id must be the hex id from the (Yapper #id) tag"])
+    guard let raw = requestID(args["request_id"]) else {
+        throw NSError(domain: "yapper", code: 1, userInfo: [NSLocalizedDescriptionKey: "request_id must be the id from the message's (Yapper #id) tag, e.g. 7F3A. Call report again with it."])
     }
     let summary = (args["summary"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     guard !summary.isEmpty else { throw NSError(domain: "yapper", code: 2, userInfo: [NSLocalizedDescriptionKey: "summary is required"]) }
@@ -69,10 +82,15 @@ while let line = readLine(strippingNewline: true) {
     case "initialize":
         result(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
                     "capabilities": ["tools": [:]],
-                    "serverInfo": ["name": "yapper", "version": "0.1.0"],
+                    "serverInfo": ["name": "yapper", "version": "0.2.0"],
                     "instructions": instructions])
     case "ping": result(id, [:])
     case "tools/list": result(id, ["tools": [reportTool]])
+    // Some clients ask for these even though only tools are offered; an empty list is quieter
+    // than an error in their logs.
+    case "resources/list": result(id, ["resources": []])
+    case "resources/templates/list": result(id, ["resourceTemplates": []])
+    case "prompts/list": result(id, ["prompts": []])
     case "tools/call":
         guard params["name"] as? String == "report" else { failure(id, -32602, "Unknown tool"); break }
         do { toolText(id, try report(params["arguments"] as? [String: Any] ?? [:])) }

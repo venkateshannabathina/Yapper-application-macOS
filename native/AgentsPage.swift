@@ -3,14 +3,47 @@ import SwiftUI
 
 struct AgentsPage: View {
     @Environment(YapperSettingsStore.self) private var settings
-    @State private var speaker = Speaker()
+    private var speaker: Speaker { .shared }
+    @State private var claude = ClaudeConnection.state()
+    @State private var claudeNote: String?
+
+    private var claudeHint: String {
+        if let claudeNote { return claudeNote }
+        switch claude {
+        case .notInstalled: return "Install the Claude app to send it requests by voice."
+        case .notConnected: return "Not connected. Connect so Claude reports back here when it finishes."
+        case .connected: return "Connected. Claude reports back here when it finishes a request."
+        case .moved: return "Yapper moved since it connected. Reconnect so Claude can report back."
+        case .unreadable: return "Claude's settings file couldn't be read, so Yapper left it alone."
+        }
+    }
+
+    private func toggleClaude() {
+        do {
+            if claude == .connected {
+                try ClaudeConnection.disconnect()
+                claudeNote = "Disconnected. Quit and reopen Claude to finish."
+            } else {
+                try ClaudeConnection.connect()
+                claudeNote = "Connected. Quit and reopen Claude to finish."
+            }
+        } catch {
+            claudeNote = error.localizedDescription
+        }
+        claude = ClaudeConnection.state()
+    }
 
     var body: some View {
         @Bindable var settings = settings
         SettingsPage(title: "Agents",
                      intro: "Talk to your AI apps by voice. Yapper sends what you say and brings back a short summary of what they did.") {
             SettingsCard(label: "Apps") {
-                ForEach(YapperSettingsStore.Agent.allCases) { agent in
+                SettingsRow(title: "Claude", hint: claudeHint) {
+                    Button(claude == .connected ? "Disconnect" : claude == .moved ? "Reconnect" : "Connect", action: toggleClaude)
+                        .buttonStyle(SoftButtonStyle())
+                        .disabled(claude == .notInstalled || claude == .unreadable)
+                }
+                ForEach(YapperSettingsStore.Agent.allCases.filter { $0 != .claude }) { agent in
                     let connected = settings.isConnected(agent)
                     SettingsRow(title: agent.name,
                                 hint: connected ? "Connected" : "Not connected") {
@@ -58,55 +91,10 @@ struct AgentsPage: View {
                 }
             }
         }
-    }
-}
-
-/// Plays the sample summary with the system voice.
-@MainActor @Observable
-final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
-    /// Reads agent summaries aloud (see Host); one voice at a time across the app.
-    static let shared = Speaker()
-    private let synth = AVSpeechSynthesizer()
-    private(set) var isSpeaking = false
-
-    override init() {
-        super.init()
-        synth.delegate = self
-    }
-
-    func speak(_ text: String) {
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate); return }
-        synth.speak(AVSpeechUtterance(string: text))
-        isSpeaking = true
-    }
-
-    /// Speaks `text`, replacing anything already being read.
-    func say(_ text: String) {
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
-        synth.speak(AVSpeechUtterance(string: text))
-        isSpeaking = true
-    }
-
-    func stop() { if synth.isSpeaking { synth.stopSpeaking(at: .immediate) } }
-
-    /// A reply as one passage: the summary, then each bullet.
-    static func passage(_ reply: TranscriptEntry.Reply) -> String {
-        ([reply.summary] + reply.bullets.prefix(1)).map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
-    }
-
-    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
-        Task { @MainActor in self.isSpeaking = false }
-    }
-    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) {
-        Task { @MainActor in self.isSpeaking = false }
-    }
-
-    static func sample(for style: YapperSettingsStore.SummaryStyle) -> String {
-        switch style {
-        case .adhd:
-            "Done. Claude fixed the login bug. Two files changed. Tests pass."
-        case .detailed:
-            "Claude looked into the login bug. The session token was expiring early, so it updated the refresh logic in two files and added a test. All tests now pass."
+        .onAppear { claude = ClaudeConnection.state(); claudeNote = nil }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            claude = ClaudeConnection.state()
         }
     }
 }
+

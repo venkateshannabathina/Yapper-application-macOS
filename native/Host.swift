@@ -127,6 +127,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onShortcutSuspend={ [weak self] in self?.voice.suspendShortcuts() }
         model.onShortcutApply={ [weak self] config in self?.voice.installShortcuts(config) }
         model.onShortcutRestore={ [weak self] config in self?.voice.installShortcuts(config,allowPartial:true) }
+        model.onLearnEarbuds={ [weak self] done in
+            guard let self else{done(nil);return}
+            self.voice.learnEarbudGesture(done)
+        }
+        model.onCancelEarbudLearning={ [weak self] in self?.voice.cancelEarbudLearning() }
         // "Read summary aloud": Live only (default), Always, or Never; the chat's speaker
         // button switches it on and off. Live reads only into earphones, never the Mac's speakers.
         model.onReplyAttached={ entry in
@@ -163,6 +168,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         replies=ReplyInbox(folder:disk.folder.appendingPathComponent("replies")){ [weak self] reply,requestID in
             self?.model.attachReply(reply,to:requestID) ?? false
         }
+        // Claude reports back through the yapper-mcp inside this app. If the app was moved since it
+        // was connected, Claude would be pointed at a server that's gone: point it here again.
+        if env["YAPPER_DATA_DIR"] == nil { ClaudeConnection.repairIfMoved() }
         // Test-only: with an isolated test profile, YAPPER_TEST_SEND="ChatGPT, …" runs that text through
         // the same path as a finished dictation, so routing can be checked without speaking.
         if env["YAPPER_DATA_DIR"] != nil, let typed=env["YAPPER_TEST_SEND"], !typed.isEmpty {
@@ -210,6 +218,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let model else{return}
         voice.localeIdentifier=model.locale;voice.showBar=model.showBar;voice.contextWords=model.contextWords
         voice.microphoneUID=model.settings["microphoneUID"] as? String ?? ""
+        voice.setEarbudGesture(model.earbudGesture)
         voice.setLiveInputs(allowed:ready && !model.setupShown && !model.shortcutEditorOpen,earbudTaps:model.bluetoothEarbudsEnabled)
         MainActor.assumeIsolated {
             let s=YapperSettingsStore.shared
@@ -236,7 +245,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func showPermissions() {showHome();model.requestSetup()}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {showHome();return true}
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
-    func applicationDidBecomeActive(_ notification:Notification) {if ready && !check{model.refreshPermissions();syncVoice()}}
+    func applicationDidBecomeActive(_ notification:Notification) {if ready && !check{model.refreshPermissions();syncVoice();replies?.scan()}}
     func applicationWillTerminate(_ notification:Notification) {TextDelivery.restorePendingClipboard()}
     /// yapper://auth/callback from the browser after "login via browser".
     func application(_ application:NSApplication,open urls:[URL]) {
