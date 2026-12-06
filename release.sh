@@ -143,7 +143,7 @@ release() {
         identity=$(local_identity)
         say "Building the preview with \"Yapper Local Dev\" ..."
         YAPPER_PREVIEW=1 YAPPER_SIGN_IDENTITY="$identity" YAPPER_BUNDLE_ID="$YAPPER_BUNDLE_ID" YAPPER_FEED_URL="$YAPPER_FEED_URL" ./build.sh
-        ./package-dmg.sh "$dmg"
+        sh ./package-dmg.sh "$dmg"
         codesign --force --sign "$identity" "$dmg"
     else
         identity=$(developer_id)
@@ -156,7 +156,7 @@ release() {
         xcrun stapler staple "$app"
         rm -rf "$work"
 
-        ./package-dmg.sh "$dmg"
+        sh ./package-dmg.sh "$dmg"
         codesign --force --sign "$identity" --timestamp "$dmg"
         notarize "$dmg"
         xcrun stapler staple "$dmg"
