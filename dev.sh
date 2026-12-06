@@ -40,6 +40,7 @@ TESTS=(
     "account-check|native/AccountProtocol.swift"
     "app-flow-check|native/AppFlow.swift"
     "audio-level|native/AudioLevelMeter.swift"
+    "data-folder-check|native/DataFolder.swift"
     "bluetooth-earbuds-check|native/BluetoothEarbuds.swift native/Microphones.swift"
     "long-dictation-check|native/SpeechSegments.swift"
     "native-format|native/TranscriptProcessor.swift"

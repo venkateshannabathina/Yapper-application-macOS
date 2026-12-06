@@ -94,13 +94,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let supportRoot=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
-        // The installed product starts with its own clean profile. The old
-        // FlowDesk prototype's data remains untouched in its original folder.
-        let support=supportRoot.appendingPathComponent("Yapper")
+        // Its own clean profile: "Yapper" for released copies, "Yapper Dev" for development
+        // builds (DataFolder.swift). The old FlowDesk prototype's data stays untouched.
         let env=ProcessInfo.processInfo.environment
         if check && env["YAPPER_DATA_DIR"]==nil {FileHandle.standardError.write(Data("Set YAPPER_DATA_DIR to an isolated test directory.\n".utf8));exit(2)}
-        let disk=DiskState(folder:env["YAPPER_DATA_DIR"].map{URL(fileURLWithPath:$0)} ?? support)
+        if env["YAPPER_DATA_DIR"]==nil {DataFolder.moveDevelopmentData()}
+        let disk=DiskState(folder:DataFolder.url())
         model=FlowModel(store:ProfileStore(disk:disk))
         dataFolder=disk.folder
         // The newer settings live in the profile too; test profiles never read the user's defaults.

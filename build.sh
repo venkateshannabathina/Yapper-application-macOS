@@ -6,6 +6,14 @@ mkdir -p "$PWD/build/swift-cache"
 # with an ad-hoc signature (that would invalidate users' permission grants).
 identity=${YAPPER_SIGN_IDENTITY:-}
 release=${YAPPER_RELEASE:-0}
+# A preview is a release build (its app ID, update feed, no development menus) signed with a
+# certificate of your own instead of a Developer ID, so it isn't notarized: people allow it
+# once in System Settings → Privacy & Security → Open Anyway. ./release.sh preview sets it.
+preview=${YAPPER_PREVIEW:-0}
+if [ "$preview" = 1 ]; then
+    release=1
+    [ -n "$identity" ] || { printf '%s\n' 'A preview needs YAPPER_SIGN_IDENTITY (./release.sh preview finds "Yapper Local Dev").' >&2; exit 1; }
+fi
 if [ -z "$identity" ]; then
     identities=$(security find-identity -v -p codesigning)
     if [ "$release" = 1 ]; then
@@ -45,7 +53,7 @@ mkdir -p "$bundle/MacOS" "$bundle/Resources"
 # shellcheck disable=SC2086
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" $sparkle_flags $dev_flags native/*.swift -o "$bundle/MacOS/Yapper"
 # MCP server agents launch to report back (summaries shown under the dictation bubble).
-swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" mcp/yapper-mcp.swift -o "$bundle/MacOS/yapper-mcp"
+swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/build/swift-cache" mcp/main.swift native/DataFolder.swift -o "$bundle/MacOS/yapper-mcp"
 cp native/Info.plist "$bundle/Info.plist"
 if [ "$release" = 1 ]; then
     # The published app's permanent ID (development builds stay studio.yapper.local) and the
@@ -59,7 +67,7 @@ swift -module-cache-path "$PWD/build/swift-cache" native/Assets/generate-icon.sw
 # Nested code first, inside out: Sparkle's helpers, then the framework, then yapper-mcp.
 # Notarization needs every program in the app signed with the Developer ID and hardened runtime.
 sign() {
-    if [ "$release" = 1 ]; then codesign --force --sign "$identity" --options runtime --timestamp "$@"
+    if [ "$release" = 1 ] && [ "$preview" != 1 ]; then codesign --force --sign "$identity" --options runtime --timestamp "$@"
     else codesign --force --sign "$identity" "$@"; fi
 }
 if [ -n "$sparkle_flags" ]; then
@@ -71,7 +79,7 @@ if [ -n "$sparkle_flags" ]; then
     sign "$bundle/Frameworks/Sparkle.framework"
 fi
 sign "$bundle/MacOS/yapper-mcp"
-if [ "$release" = 1 ]; then
+if [ "$release" = 1 ] && [ "$preview" != 1 ]; then
     codesign --force --sign "$identity" --options runtime --timestamp --entitlements native/Release.entitlements "$app"
     codesign -dv --verbose=4 "$app" 2>&1 | grep -q '^Authority=Developer ID Application:' || { printf '%s\n' 'Release requires Developer ID Application signing.' >&2; exit 1; }
 else

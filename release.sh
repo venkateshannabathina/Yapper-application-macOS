@@ -1,12 +1,15 @@
 #!/bin/bash
 # Publish a Yapper release: Developer ID build, Apple notarization, DMG and Sparkle appcast.
 #
-#   ./release.sh check    List what is still missing before you can release
-#   ./release.sh setup    Fetch Sparkle into vendor/Sparkle (pinned version, checked fingerprint)
-#   ./release.sh 0.6      Release version 0.6
+#   ./release.sh check          List what is still missing before you can release
+#   ./release.sh setup          Fetch Sparkle into vendor/Sparkle (pinned version, checked fingerprint)
+#   ./release.sh 0.6            Release version 0.6 (Developer ID, notarized: opens with no warning)
+#   ./release.sh preview 0.6    Release 0.6 signed with "Yapper Local Dev" instead: not notarized,
+#                               so people allow it once (Privacy & Security → Open Anyway)
+#   ./release.sh publish        Copy the DMGs and appcast.xml into the website (YAPPER_SITE_DIR)
 #
 # Settings: release.env. Results in build/releases/: Yapper-<version>.dmg and appcast.xml.
-# Upload both to the website; every installed copy then updates itself. Release notes: put
+# Publish them to the website; every installed copy then updates itself. Release notes: put
 # Yapper-<version>.html (or .md) in build/releases before releasing.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -27,6 +30,10 @@ if [ -z "${SDKROOT:-}" ] && [ "$(xcode-select -p 2>/dev/null)" = /Library/Develo
     sdk=$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.*.sdk 2>/dev/null | tail -1 || true)
     if [ -n "$sdk" ]; then export SDKROOT=$sdk; fi
 fi
+
+local_identity() {
+    security find-certificate -c "Yapper Local Dev" -Z 2>/dev/null | awk '/^SHA-1 hash:/ {print $3; exit}' || true
+}
 
 developer_id() {
     if [ -n "${YAPPER_SIGN_IDENTITY:-}" ]; then printf '%s\n' "$YAPPER_SIGN_IDENTITY"; return; fi
@@ -55,18 +62,25 @@ setup() {
     say "Sparkle $SPARKLE_VERSION is in vendor/Sparkle"
 }
 
-# Prints every requirement; fails if any is missing.
+# Prints every requirement; fails if any is missing. "preview" needs the local certificate
+# in place of the Developer ID and notarization.
 check() {
-    local missing=0
+    local mode=${1:-release} missing=0
     ok() { printf '  \033[32m✓\033[0m %s\n' "$1"; }
     todo() { printf '  \033[31m✗\033[0m %s\n      %s\n' "$1" "$2"; missing=1; }
     note() { printf '  \033[33m!\033[0m %s\n      %s\n' "$1" "$2"; }
 
-    if [ -n "$(developer_id)" ]; then ok "Developer ID Application certificate"
-    else todo "Developer ID Application certificate" "Join the Apple Developer Program, create one at developer.apple.com → Certificates, and open the downloaded file."; fi
+    if [ "$mode" = preview ]; then
+        if [ -n "$(local_identity)" ]; then ok "Signing certificate \"Yapper Local Dev\" (preview: not notarized)"
+        else todo "Signing certificate" "Create \"Yapper Local Dev\" (DEVELOPMENT.md, one-time setup)."; fi
+        note "No Developer ID" "People see \"Apple could not verify Yapper\" once and allow it in System Settings → Privacy & Security → Open Anyway."
+    else
+        if [ -n "$(developer_id)" ]; then ok "Developer ID Application certificate"
+        else todo "Developer ID Application certificate" "Join the Apple Developer Program, create one at developer.apple.com → Certificates, and open the downloaded file. Until then: ./release.sh preview <version>"; fi
 
-    if xcrun notarytool history --keychain-profile "$YAPPER_NOTARY_PROFILE" >/dev/null 2>&1; then ok "Notarization login (\"$YAPPER_NOTARY_PROFILE\")"
-    else todo "Notarization login" "Run: xcrun notarytool store-credentials $YAPPER_NOTARY_PROFILE --apple-id <your Apple ID> --team-id <team ID>  (it asks for an app-specific password from account.apple.com; needs internet)"; fi
+        if xcrun notarytool history --keychain-profile "$YAPPER_NOTARY_PROFILE" >/dev/null 2>&1; then ok "Notarization login (\"$YAPPER_NOTARY_PROFILE\")"
+        else todo "Notarization login" "Run: xcrun notarytool store-credentials $YAPPER_NOTARY_PROFILE --apple-id <your Apple ID> --team-id <team ID>  (it asks for an app-specific password from account.apple.com; needs internet)"; fi
+    fi
 
     if [ -d vendor/Sparkle/Sparkle.framework ]; then ok "Sparkle $(cat vendor/Sparkle/VERSION 2>/dev/null)"
     else todo "Sparkle" "Run: ./release.sh setup"; fi
@@ -108,10 +122,11 @@ notarize() {
 }
 
 release() {
-    local version=$1
+    local version=$1 mode=${2:-release}
     [[ $version =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || die "Give a version like 0.6 or 1.0.1"
-    say "Checking everything a release needs ..."
-    check || die "Fix the items marked ✗ above, then run ./release.sh $version again."
+    say "Checking everything a $mode needs ..."
+    check "$mode" || die "Fix the items marked ✗ above, then run this again."
+    [ -z "$(git status --porcelain -- native mcp build.sh)" ] || die "Commit your changes first, so the release matches a commit."
     local dmg="$releases/Yapper-$version.dmg"
     [ ! -e "$dmg" ] || die "$dmg already exists: each version is released once."
 
@@ -120,37 +135,68 @@ release() {
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleVersion $build" "$plist"
     say "Version $version (build $build) written to native/Info.plist: commit it with this release."
 
-    local identity; identity=$(developer_id)
-    say "Building with the Developer ID ..."
-    YAPPER_RELEASE=1 YAPPER_SIGN_IDENTITY="$identity" YAPPER_BUNDLE_ID="$YAPPER_BUNDLE_ID" YAPPER_FEED_URL="$YAPPER_FEED_URL" ./build.sh
-    local app=build/Yapper.app work
-    work=$(mktemp -d "${TMPDIR:-/tmp}/yapper-release.XXXXXX")
-
-    # The app is notarized and stapled by itself too, so it opens offline once copied out of the DMG.
-    ditto -c -k --keepParent "$app" "$work/Yapper.zip"
-    notarize "$work/Yapper.zip"
-    xcrun stapler staple "$app"
-    rm -rf "$work"
-
+    # A fresh build: nothing left over from development builds.
+    rm -rf build/native-stage.* build/previous.* build/Yapper.app
+    local app=build/Yapper.app identity
     mkdir -p "$releases"
-    ./package-dmg.sh "$dmg"
-    codesign --force --sign "$identity" --timestamp "$dmg"
-    notarize "$dmg"
-    xcrun stapler staple "$dmg"
-    spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+    if [ "$mode" = preview ]; then
+        identity=$(local_identity)
+        say "Building the preview with \"Yapper Local Dev\" ..."
+        YAPPER_PREVIEW=1 YAPPER_SIGN_IDENTITY="$identity" YAPPER_BUNDLE_ID="$YAPPER_BUNDLE_ID" YAPPER_FEED_URL="$YAPPER_FEED_URL" ./build.sh
+        ./package-dmg.sh "$dmg"
+        codesign --force --sign "$identity" "$dmg"
+    else
+        identity=$(developer_id)
+        say "Building with the Developer ID ..."
+        YAPPER_RELEASE=1 YAPPER_SIGN_IDENTITY="$identity" YAPPER_BUNDLE_ID="$YAPPER_BUNDLE_ID" YAPPER_FEED_URL="$YAPPER_FEED_URL" ./build.sh
+        local work; work=$(mktemp -d "${TMPDIR:-/tmp}/yapper-release.XXXXXX")
+        # The app is notarized and stapled by itself too, so it opens offline once copied out of the DMG.
+        ditto -c -k --keepParent "$app" "$work/Yapper.zip"
+        notarize "$work/Yapper.zip"
+        xcrun stapler staple "$app"
+        rm -rf "$work"
+
+        ./package-dmg.sh "$dmg"
+        codesign --force --sign "$identity" --timestamp "$dmg"
+        notarize "$dmg"
+        xcrun stapler staple "$dmg"
+        spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+    fi
 
     say "Signing the update with your key and writing the appcast ..."
     say "(The first time, macOS asks to let generate_appcast use the key: choose Always Allow.)"
     vendor/Sparkle/bin/generate_appcast --download-url-prefix "$YAPPER_DOWNLOAD_URL" "$releases"
 
-    say "Released Yapper $version. Upload to your website:"
+    say "Released Yapper $version. Next: ./release.sh publish, then commit and push the website."
     printf '  %-40s -> %s\n' "$dmg" "$YAPPER_DOWNLOAD_URL$(basename "$dmg")" "$releases/appcast.xml" "$YAPPER_FEED_URL"
     say "Keep build/releases: older DMGs there let Sparkle make small delta updates."
+    say "The development build was replaced by the release; ./dev.sh run brings it back."
+}
+
+# Copies the release files into the website and points its download links at the newest DMG
+# (any href="downloads/Yapper-<version>.dmg"). Commit and push the website yourself.
+publish() {
+    [ -n "${YAPPER_SITE_DIR:-}" ] && [ -d "$YAPPER_SITE_DIR" ] || die "Set YAPPER_SITE_DIR in release.env to your website's folder."
+    [ -f "$releases/appcast.xml" ] || die "Nothing released yet: run ./release.sh <version> (or preview <version>) first."
+    local latest; latest=$(ls "$releases"/Yapper-*.dmg | sort -V | tail -1)
+    mkdir -p "$YAPPER_SITE_DIR/downloads"
+    cp "$releases"/Yapper-*.dmg "$YAPPER_SITE_DIR/downloads/"
+    if ls "$releases"/*.delta >/dev/null 2>&1; then cp "$releases"/*.delta "$YAPPER_SITE_DIR/downloads/"; fi
+    if ls "$releases"/Yapper-*.html >/dev/null 2>&1; then cp "$releases"/Yapper-*.html "$YAPPER_SITE_DIR/downloads/"; fi
+    cp "$releases/appcast.xml" "$YAPPER_SITE_DIR/appcast.xml"
+    local page
+    for page in "$YAPPER_SITE_DIR"/*.html; do
+        sed -i '' -E "s#href=\"downloads/Yapper-[0-9.]+\.dmg\"#href=\"downloads/$(basename "$latest")\"#g" "$page"
+    done
+    say "Copied $(basename "$latest") and appcast.xml into $YAPPER_SITE_DIR. Review, commit and push it:"
+    git -C "$YAPPER_SITE_DIR" status --short
 }
 
 case "${1:-}" in
-    check) check && say "Ready to release." ;;
+    check) check "${2:-release}" && say "Ready to release." ;;
     setup) setup ;;
-    ""|-h|--help|help) sed -n '2,10p' "$0" ;;
+    preview) [ -n "${2:-}" ] || die "Give a version: ./release.sh preview 0.6"; release "$2" preview ;;
+    publish) publish ;;
+    ""|-h|--help|help) sed -n '2,13p' "$0" ;;
     *) release "$1" ;;
 esac

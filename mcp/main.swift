@@ -5,12 +5,8 @@ import Foundation
 // Each report is written as a small JSON file to Yapper's replies folder; the running app
 // picks it up and shows it under the matching dictation bubble.
 
-let dataDir: URL = {
-    let env = ProcessInfo.processInfo.environment
-    if let dir = env["YAPPER_DATA_DIR"] { return URL(fileURLWithPath: dir) }
-    return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Yapper")
-}()
+// The same folder as the app that contains this helper (native/DataFolder.swift).
+let dataDir = DataFolder.url()
 let repliesDir = dataDir.appendingPathComponent("replies")
 
 let instructions = """

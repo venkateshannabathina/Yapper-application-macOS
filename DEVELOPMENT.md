@@ -71,15 +71,26 @@ your Keychain, and `.gitignore` blocks the usual files.
 
 ## Releasing
 
-From an up-to-date `main`:
+Releases go to mightystar.org: the website is the `mighty_star_web` repo, cloned next to this
+one (`YAPPER_SITE_DIR` in `release.env`), and GitHub Pages publishes it on every push.
 
-1. `./release.sh check` lists anything still missing (Developer ID, notary login, app ID,
-   update feed). Fix those once.
-2. Put release notes in `build/releases/Yapper-<version>.html`.
-3. `./release.sh 0.6`: bumps the version, builds with your Developer ID, notarizes, makes
-   the DMG and signs the update feed.
-4. Upload the DMG and `appcast.xml` it names; every installed copy updates itself.
-5. Commit `native/Info.plist` ("Release 0.6") and tag it: `git tag v0.6 && git push --tags`.
+From an up-to-date `main`, with everything committed:
+
+1. `./release.sh check` lists anything still missing. Fix those once.
+2. Optional: release notes in `build/releases/Yapper-<version>.html`.
+3. Build it. The build starts from scratch, so nothing from development builds gets in:
+   - `./release.sh 0.7` with a Developer ID: notarized, opens with no warning.
+   - `./release.sh preview 0.7` until then: signed with "Yapper Local Dev", not notarized, so
+     people allow it once in System Settings → Privacy & Security → Open Anyway.
+4. `./release.sh publish` copies the DMG and `appcast.xml` into the website and points its
+   download button at the new DMG. Commit and push the website; installed copies update
+   themselves within a day.
+5. Commit `native/Info.plist` ("Release 0.7") and tag it: `git tag v0.7`.
+
+Released copies keep their data in `~/Library/Application Support/Yapper`; development builds
+use `Yapper Dev` (`native/DataFolder.swift`), so a downloaded copy on your Mac opens fresh,
+like it does for everyone else. Quit the development build before opening it: both answer
+the `yapper://` sign-in link and the dictation shortcuts.
 
 Back up the Sparkle update key once (`vendor/Sparkle/bin/generate_keys -x key.txt`, kept
 somewhere safe and out of the repo). Without it, installed copies can't be updated.
