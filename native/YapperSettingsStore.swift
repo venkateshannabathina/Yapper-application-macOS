@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Typed, observable access to the newer settings (hands-free sending, sounds, agents,
+/// Typed, observable access to the newer settings (Live sending, sounds, agents,
 /// read-aloud). They are saved in the profile's settings like every other setting: FlowModel
 /// owns the profile, and this store writes through it (see `attach`).
 @MainActor @Observable
@@ -9,7 +9,7 @@ final class YapperSettingsStore {
     /// One store for the whole app, so the chat's speaker button and Settings stay in step.
     static let shared = YapperSettingsStore()
 
-    // MARK: Modes — Hands-free (not yet wired to dictation)
+    // MARK: Modes: Live sending, and Hands-free's silence safety net (Dictation, via Host.syncVoice)
     enum SendKey: String, CaseIterable, Identifiable {
         case returnKey, commandReturn
         var id: Self { self }
@@ -23,10 +23,8 @@ final class YapperSettingsStore {
     var autoSend: Bool { didSet { save("autoSend", autoSend) } }
     var sendKey: SendKey { didSet { save("sendKey", sendKey.rawValue) } }
     var silenceStop: SilenceStop { didSet { save("silenceStop", silenceStop.rawValue) } }
-    /// Fixed by design, not a setting: the window in which a double-tap cancels an auto-send.
-    let cancelWindow: Double = 1.5
-
-    // MARK: Voice (not yet wired to dictation)
+    // MARK: Voice
+    /// Chimes when a Live recording starts and stops listening.
     var sounds: Bool { didSet { save("sounds", sounds) } }
 
     // MARK: Agents (placeholder until the MCP connection flow exists)
@@ -48,11 +46,12 @@ final class YapperSettingsStore {
         var label: String { self == .adhd ? "ADHD" : "Detailed" }
     }
     enum ReadAloud: String, CaseIterable, Identifiable {
+        /// Saved as "handsFreeOnly" from before Live had its own name.
         case handsFreeOnly, always, never
         var id: Self { self }
         var label: String {
             switch self {
-            case .handsFreeOnly: "Hands-free only"
+            case .handsFreeOnly: "Live only"
             case .always: "Always"
             case .never: "Never"
             }

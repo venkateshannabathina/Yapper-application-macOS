@@ -35,6 +35,11 @@ enum BarMotion {
     static func easeIn(_ x: Double) -> Double { bezier(x,0.42,0,1,1) }
     static func easeOut(_ x: Double) -> Double { bezier(x,0,0,0.58,1) }
     static func returning(_ x: Double) -> Double { bezier(x,0.2,0.9,0.3,1) }
+    /// The island opening: a spring that overshoots by about 6 % and settles, like the Dynamic Island.
+    static func spring(_ x: Double) -> Double {
+        let t=clamp(x)
+        return t >= 1 ? 1 : 1-exp(-7*t)*(cos(8*t)+7.0/8*sin(8*t))
+    }
 
     static func keyframes(_ progress: Double, _ keys: [(Double,Double)], curve: (Double)->Double) -> Double {
         for i in 1..<keys.count where progress <= keys[i].0 {
@@ -96,17 +101,27 @@ struct BarAppearance: Equatable {
 }
 
 struct BarTransition {
+    /// growth: the bar's own resizing. spring: the island opening. ease: the island folding.
+    enum Curve { case growth, spring, ease }
     private(set) var goal = BarAppearance.idle
     private var from = BarAppearance.idle
     private var start = 0.0
     private var duration = BarMotion.resize
+    private var curve = Curve.growth
     func at(_ time: TimeInterval) -> BarAppearance {
-        from.interpolated(to:goal,fraction:BarMotion.growth((time-start)/duration))
+        let x=(time-start)/duration
+        let t: Double
+        switch curve {
+        case .growth: t=BarMotion.growth(x)
+        case .spring: t=BarMotion.spring(x)
+        case .ease: t=BarMotion.ease(x)
+        }
+        return from.interpolated(to:goal,fraction:t)
     }
     func settled(at time: TimeInterval) -> Bool { from == goal || time-start >= duration }
-    mutating func move(to next: BarAppearance, at time: TimeInterval, duration: Double = BarMotion.resize) {
+    mutating func move(to next: BarAppearance, at time: TimeInterval, duration: Double = BarMotion.resize, curve: Curve = .growth) {
         guard next != goal else { return }
-        from=at(time);goal=next;start=time;self.duration=max(0.001,duration)
+        from=at(time);goal=next;start=time;self.duration=max(0.001,duration);self.curve=curve
     }
     mutating func reset(to style: BarAppearance, at time: TimeInterval) {
         from=style;goal=style;start=time

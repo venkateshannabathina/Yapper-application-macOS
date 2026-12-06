@@ -13,6 +13,8 @@ final class RecordingBar {
     private let primary: () -> Void
     private let stop: () -> Void
     private let cancel: () -> Void
+    /// The ring's red button: Live dictate on or off.
+    private let live: () -> Void
     private var timer: Timer?
     private var envelope = FlowBarEnvelope()
     private var mode: Mode = .resting
@@ -41,10 +43,28 @@ final class RecordingBar {
     private var selectedAt = 0.0
     private var targetStart = [Edge: Double]()
     private var dragOpacityAtRelease = 1.0
+    // The island: a notice opens the resting pill into a bubble (IslandNotice.swift).
+    private var notices = NoticeQueue()
+    /// When the current notice's content appeared, and how long it waits before fading in.
+    private var noticeShown = 0.0
+    private var noticeDelay = 0.0
+    /// When the bubble starts folding; hovering it pushes this back.
+    private var noticeCloses = 0.0
+    /// When folding began, while the bubble folds back into the pill.
+    private var noticeFolding: TimeInterval?
+    private var noticeResume: DispatchWorkItem?
+    static let noticeOpening = 0.55
+    static let noticeFolding = 0.32
+    // Live dictate: the pill is red while it's on, and blinks twice as it starts.
+    private var liveOn = false
+    private var liveBlinkSince: TimeInterval?
+    private var tintFrom = 0.0
+    private var tintGoal = 0.0
+    private var tintTime = 0.0
 
     init(meter: AudioLevelMeter, primary: @escaping () -> Void, stop: @escaping () -> Void,
-         cancel: @escaping () -> Void) {
-        self.meter=meter;self.primary=primary;self.stop=stop;self.cancel=cancel
+         cancel: @escaping () -> Void, live: @escaping () -> Void = {}) {
+        self.meter=meter;self.primary=primary;self.stop=stop;self.cancel=cancel;self.live=live
         window.level = .floating
         dragWindow.level = .screenSaver
         window.contentView=view;dragWindow.contentView=dragView
@@ -56,12 +76,120 @@ final class RecordingBar {
     deinit { timer?.invalidate();window.orderOut(nil);dragWindow.orderOut(nil) }
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
-    private var visible: Bool { enabled && !suppressed }
+    /// A notice shows even with the bar turned off: the pill appears for it, then goes.
+    private var visible: Bool { (enabled || notices.showing != nil) && !suppressed }
+    /// The pill can open for a notice: it rests, with no recording, processing or message on it.
+    private var free: Bool { mode == .resting && !deferredIdle && !suppressed && dragPhase == .idle && !blinking(at:now) }
+
+    /// Live dictate on or off. On, the pill turns red and blinks twice; Live's notice opens after.
+    func setLive(_ on: Bool) {
+        guard on != liveOn else{return}
+        liveOn=on
+        let time=now
+        liveBlinkSince=on && visible && !reduceMotion ? time:nil
+        if on { resumeNotices(after:Self.blinkLength+0.05) }
+        refreshVisibility()
+    }
+    /// Red, off, red, off, red: two blinks, then it stays red.
+    static let blinkLength = 0.84
+    static func blink(_ elapsed: Double) -> Double {
+        BarMotion.keyframes(BarMotion.clamp(elapsed/blinkLength),
+                            [(0,0),(0.14,1),(0.36,0.12),(0.57,1),(0.79,0.12),(1,1)],curve:BarMotion.ease)
+    }
+    private func blinking(at time: TimeInterval) -> Bool {
+        liveBlinkSince.map { time-$0 < Self.blinkLength } ?? false
+    }
+    /// How red the pill is now: the blink, then a short fade whenever the goal changes (a notice's
+    /// bubble is black; Live off fades the red away).
+    private func liveTint(at time: TimeInterval) -> Double {
+        let goal=liveOn && notices.showing == nil ? 1.0:0.0
+        if let since=liveBlinkSince, time-since < Self.blinkLength { tintFrom=goal;tintGoal=goal;return Self.blink(time-since) }
+        if goal != tintGoal { tintFrom=BarMotion.mix(tintFrom,tintGoal,BarMotion.ease((time-tintTime)/0.2));tintGoal=goal;tintTime=time }
+        return reduceMotion ? goal:BarMotion.mix(tintFrom,tintGoal,BarMotion.ease((time-tintTime)/0.2))
+    }
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     func setShortcutLabel(_ label: String) { view.shortcut=label;view.needsDisplay=true }
     func setEnabled(_ value: Bool) { guard value != enabled else{return};enabled=value;refreshVisibility() }
-    func suppress(_ value: Bool) { guard value != suppressed else{return};suppressed=value;refreshVisibility() }
+    func suppress(_ value: Bool) {
+        guard value != suppressed else{return}
+        suppressed=value
+        if value { cutNotice() } else { resumeNotices(after:0.4) }
+        refreshVisibility()
+    }
+
+    /// The pill opens into a bubble for the notice, holds it, then folds back. While the pill is busy
+    /// (a recording, processing, a message) the notice waits until it rests (NoticeQueue).
+    func notify(_ notice: IslandNotice) {
+        let time=now
+        switch notices.offer(notice,at:time,free:free) {
+        case .show: open(notice,at:time,replacing:false)
+        case .replace: open(notice,at:time,replacing:noticeFolding == nil)
+        case .wait, .drop: break
+        }
+    }
+    /// Folds the open notice away now.
+    func dismissNotice() { if notices.showing != nil,noticeFolding == nil { fold(at:now) } }
+
+    /// The open bubble for each dock: the island's size, upright. On a side dock the pill grows
+    /// outward from the edge, so the bubble's length runs along the edge and it is one row tall.
+    static func bubble(_ edge: Edge) -> BarAppearance {
+        let size=IslandNotice.size, alongEdge=edge == .bottom || edge == .top
+        return BarAppearance(length:alongEdge ? size.width:size.height,thickness:alongEdge ? size.height:size.width,darkness:1)
+    }
+    private func open(_ notice: IslandNotice,at time: TimeInterval,replacing: Bool) {
+        NSAccessibility.post(element:NSApp as Any,notification:.announcementRequested,
+                             userInfo:[.announcement:notice.announcement,.priority:NSAccessibilityPriorityLevel.high.rawValue])
+        noticeResume?.cancel()
+        // A replacement fades straight in; a fresh notice waits for the pill to grow around it.
+        noticeShown=time;noticeDelay=replacing ? 0:0.08
+        noticeFolding=nil;noticeCloses=time+notice.duration
+        hoverBegan=nil;tooltip=nil;tooltipGoal=0;tooltipFrom=0
+        if !window.isVisible { transition.reset(to:.idle,at:time) }
+        view.notice=notice
+        transition.move(to:Self.bubble(edge),at:time,duration:reduceMotion ? 0:Self.noticeOpening,curve:.spring)
+        refreshVisibility()
+    }
+    private func fold(at time: TimeInterval) {
+        noticeFolding=time
+        transition.move(to:.idle,at:time,duration:reduceMotion ? 0:Self.noticeFolding,curve:.ease)
+    }
+    /// A recording (or the recovery panel) takes the pill: the notice goes at once.
+    private func cutNotice() {
+        guard notices.showing != nil else{return}
+        notices.finish();noticeFolding=nil;view.notice=nil;view.noticeHover=false
+    }
+    private func resumeNotices(after delay: TimeInterval) {
+        noticeResume?.cancel()
+        let work=DispatchWorkItem { [weak self] in
+            guard let self,self.notices.showing == nil else{return}
+            if let since=self.liveBlinkSince,self.blinking(at:self.now) {
+                self.resumeNotices(after:Self.blinkLength-(self.now-since)+0.05);return
+            }
+            guard self.free,let next=self.notices.resume(at:self.now) else{return}
+            self.open(next,at:self.now,replacing:false)
+        }
+        noticeResume=work
+        DispatchQueue.main.asyncAfter(deadline:.now()+delay,execute:work)
+    }
+    /// Holds the bubble open while the pointer is on it, then folds it. True once it has folded.
+    private func advanceNotice(at time: TimeInterval,pointer local: NSPoint) -> Bool {
+        if let folding=noticeFolding {
+            guard time-folding >= (reduceMotion ? 0:Self.noticeFolding) else{return false}
+            cutNotice();transition.reset(to:.idle,at:time)
+            resumeNotices(after:0.25)
+            return true
+        }
+        if view.interactionContains(local) { noticeCloses=max(noticeCloses,time+1.2) }
+        view.noticeHover=view.action(at:local) == .noticeButton
+        if time >= noticeCloses,!view.pressed { fold(at:time) }
+        return false
+    }
+    private func noticeAlpha(at time: TimeInterval) -> Double {
+        if reduceMotion { return noticeFolding == nil ? 1:0 }
+        if let folding=noticeFolding { return IslandNotice.contentAlpha(folding:time-folding) }
+        return IslandNotice.contentAlpha(opening:time-noticeShown,delay:noticeDelay)
+    }
 
     func show(_ next: Mode) {
         guard next != mode || deferredIdle else { refreshVisibility();return }
@@ -71,6 +199,7 @@ final class RecordingBar {
             deferredIdle=true;return
         }
         deferredIdle=false
+        if next != .resting { cutNotice() } else { resumeNotices(after:0.4) }
         let previous=mode
         mode=next;hoverBegan=nil;setTooltip(nil,at:time)
         if dragPhase != .idle { endDrag() }
@@ -157,10 +286,11 @@ final class RecordingBar {
             size=NSSize(width:min(520,screen.frame.width),height:110)
             origin=NSPoint(x:screen.frame.midX-size.width/2,y:b.maxY-size.height-5)
         case .left:
-            size=NSSize(width:200,height:min(520,b.height))
+            // Wide enough for a notice's bubble, which grows outward from the edge.
+            size=NSSize(width:380,height:min(520,b.height))
             origin=NSPoint(x:b.minX+5,y:b.midY-size.height/2)
         case .right:
-            size=NSSize(width:200,height:min(520,b.height))
+            size=NSSize(width:380,height:min(520,b.height))
             origin=NSPoint(x:b.maxX-size.width-5,y:b.midY-size.height/2)
         }
         let frame=NSRect(origin:origin,size:size)
@@ -178,11 +308,13 @@ final class RecordingBar {
         }
         if dragPhase != .idle { advanceDrag(at:time);return }
         let mouse=NSEvent.mouseLocation
-        if !view.pressed && hoverBegan == nil { place(on:screen(at:mouse)) }
+        if !view.pressed && hoverBegan == nil && notices.showing == nil { place(on:screen(at:mouse)) }
         let local=window.convertPoint(fromScreen:mouse)
         view.visualStyle=transition.at(time)
         let inside=view.interactionContains(local)
-        if mode == .resting {
+        if notices.showing != nil {
+            if advanceNotice(at:time,pointer:local) { refreshVisibility();return }
+        } else if mode == .resting {
             let canHover=hoverBegan != nil ? inside : transition.settled(at:time) && view.idleContains(local)
             if canHover || view.pressed {
                 if hoverBegan == nil { hoverBegan=time;animate(.hover,at:time) }
@@ -223,9 +355,11 @@ final class RecordingBar {
         else { view.meterBrightness=activeTime < 0.50 && mode != .processing ? 0.4:1 }
         view.progress=time-processingBegan
         view.nudge=hoverBegan.map { reduceMotion ? BarMotion.Nudge(dot:1) : BarMotion.ringNudge(time-$0) } ?? BarMotion.Nudge()
+        view.noticeAlpha=noticeAlpha(at:time);view.noticeTime=time-noticeShown
+        view.liveTint=liveTint(at:time)
         view.tooltipAlpha=tooltipAlpha(at:time);view.tooltip=tooltip
         if tooltipGoal == 0 && view.tooltipAlpha < 0.001 { tooltip=nil;view.tooltip=nil }
-        let hit=mode == .resting && hoverBegan == nil
+        let hit=notices.showing == nil && mode == .resting && hoverBegan == nil
             ? transition.settled(at:time) && view.idleContains(local)
             : view.interactionContains(local)
         window.ignoresMouseEvents = !view.pressed && !hit
@@ -236,8 +370,15 @@ final class RecordingBar {
         return mode == .preview
     }
     private func perform(_ action: BarSurface.Action) {
+        // While a notice is open, a click folds it (and runs its button first).
+        if let notice=notices.showing {
+            if action == .noticeButton { notice.buttonAction?() }
+            if action != .none { dismissNotice() }
+            return
+        }
         switch mode {
-        case .resting: if action == .secondary || action == .primary { primary() }
+        case .resting:
+            if action == .secondary { live() } else if action == .primary { primary() }
         case .starting: if action == .cancel || action == .finish { cancel() }
         case .listening:
             if action == .cancel { cancel() } else if action == .finish || action == .primary { stop() }
@@ -259,7 +400,7 @@ final class RecordingBar {
         })
     }
     private func drag(to point: NSPoint) {
-        guard mode == .resting,dragPhase != .returning,let screen=screen(at:point) else{return}
+        guard mode == .resting,notices.showing == nil,dragPhase != .returning,let screen=screen(at:point) else{return}
         let time=now
         if dragPhase == .idle {
             dragPhase = .dragging;dragSince=time;view.hiddenForDrag=true;view.needsDisplay=true

@@ -55,9 +55,14 @@ struct VoicePage: View {
                         .buttonStyle(SoftButtonStyle())
                         .disabled(busy)
                 }
-                // Not connected to dictation yet (saved locally only).
+                SettingsRow(title: "Device notices",
+                            hint: "The recording pill opens with a short notice when earphones connect or disconnect, or the sound moves to another device.") {
+                    Toggle("Device notices", isOn: Binding(get: { model.deviceNotices },
+                                                           set: { model.setSetting("deviceNotices", $0) }))
+                        .labelsHidden().toggleStyle(.switch)
+                }
                 SettingsRow(title: "Start and stop sounds",
-                            hint: "Your only cue in hands-free mode, when you're not looking at the screen.") {
+                            hint: "Chimes in your earphones when Live starts and stops listening: your cue when you're not looking at the screen.") {
                     Toggle("Start and stop sounds", isOn: $settings.sounds)
                         .labelsHidden().toggleStyle(.switch)
                 }

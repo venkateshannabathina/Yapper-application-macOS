@@ -10,15 +10,16 @@ struct TranscriptEntry: Identifiable {
     let id: String; let text: String; let date: Date
     /// Set when the dictation was sent to an assistant ("Hey Claude, …").
     let agent: String?; let requestID: String?; let reply: Reply?
-    /// Dictated hands-free (earbud double-tap or the hands-free shortcut).
-    let handsFree: Bool
+    /// Dictated in Live (earphones, away from the screen): its answer may be read aloud.
+    /// Entries from before Live existed stored "handsFree" instead.
+    let live: Bool
     /// The session it belongs to. Dictations from before sessions existed share one.
     let session: String
     init?(_ raw:[String:Any]) {
         guard let id=raw["id"] as? String,let text=raw["text"] as? String else{return nil}
         self.id=id;self.text=text;date=ProfileStore.date(raw["createdAt"] as? String ?? "")
         session=raw["session"] as? String ?? DictationSession.earlier
-        agent=raw["agent"] as? String;requestID=raw["requestID"] as? String;handsFree=raw["handsFree"] as? Bool ?? false
+        agent=raw["agent"] as? String;requestID=raw["requestID"] as? String;live=raw["live"] as? Bool ?? raw["handsFree"] as? Bool ?? false
         reply=(raw["reply"] as? [String:Any]).flatMap{r in (r["summary"] as? String).map{Reply(summary:$0,bullets:r["bullets"] as? [String] ?? [],failed:r["failed"] as? Bool ?? false)}}
     }
 }
@@ -73,6 +74,10 @@ final class FlowModel: ObservableObject {
     @Published var toast=""
     @Published var profileError:String? = nil
     @Published var shortcutEditorOpen=false
+    /// Mirrors Dictation's Live switch (Dictation owns it; Host copies it here for Settings).
+    @Published var liveOn=false
+    var onToggleLive:()->Void = {}
+    func toggleLive(){onToggleLive()}
     /// What the window shows; change it only through `updateFlow` (rules in AppFlow.swift).
     @Published private(set) var flow=AppFlow()
     @Published var shortcutDraft=ShortcutConfiguration.defaults
@@ -102,6 +107,8 @@ final class FlowModel: ObservableObject {
     func saveLanguages(_ languages:[String],active:String){guard languages.contains(active) else{return};if change({p in var s=p["settings"] as? [String:Any] ?? [:];s["preferredLanguages"]=languages;s["locale"]=active;p["settings"]=s}){onConfig()}}
     var shortcutConfig:ShortcutConfiguration{ShortcutConfiguration(settings:settings)}
     var bluetoothEarbudsEnabled:Bool{settings["bluetoothEarbudsEnabled"] as? Bool ?? true}
+    /// The pill's notices when earphones connect or go, or the sound moves (Settings → Voice).
+    var deviceNotices:Bool{settings["deviceNotices"] as? Bool ?? true}
     var showBar:Bool{settings["showBar"] as? Bool ?? true}
     var saveHistory:Bool{settings["saveHistory"] as? Bool ?? true}
     var contextWords:[String]{(profile["dictionary"] as? [[String:Any]] ?? []).compactMap{$0["word"] as? String}+(profile["snippets"] as? [[String:Any]] ?? []).compactMap{$0["trigger"] as? String}}

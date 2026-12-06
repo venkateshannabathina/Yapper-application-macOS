@@ -176,23 +176,24 @@ enum TextDelivery {
         return sameDestination(t, current, compareSelection: true)
     }
 
-    static func insert(_ text: String, into target: Target?, submit: Bool = false, completion: @escaping (Result) -> Void) {
+    /// `commandReturn`: submit with ⌘ Return instead of Return (Settings → Modes → Send with).
+    static func insert(_ text: String, into target: Target?, submit: Bool = false, commandReturn: Bool = false, completion: @escaping (Result) -> Void) {
         guard let target, !text.isEmpty, stillFocused(target) else { log.info("Destination unavailable"); completion(.unavailable); return }
         // Use the application's native Paste action for every framework. AX
         // selected-text writes can claim success without updating rich editors.
-        paste(text, target: target, submit: submit, deadline: Date().addingTimeInterval(maximumClipboardHold + 1), completion: completion)
+        paste(text, target: target, submit: submit, commandReturn: commandReturn, deadline: Date().addingTimeInterval(maximumClipboardHold + 1), completion: completion)
     }
 
     private static func modifiersReleased() -> Bool {
         let flags = CGEventSource.flagsState(.combinedSessionState)
         return flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]).isEmpty
     }
-    private static func paste(_ text: String, target: Target, submit: Bool, deadline: Date, completion: @escaping (Result) -> Void) {
+    private static func paste(_ text: String, target: Target, submit: Bool, commandReturn: Bool, deadline: Date, completion: @escaping (Result) -> Void) {
         guard stillFocused(target), Date() < deadline, CGPreflightPostEventAccess() else { completion(.unavailable); return }
         // Don't overwrite an earlier in-flight paste. Serialize clipboard leases.
         if let current = lease, NSPasteboard.general.changeCount != current.ownChange { finish(current, restore: false) }
         if lease != nil || !modifiersReleased() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { paste(text, target: target, submit: submit, deadline: deadline, completion: completion) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { paste(text, target: target, submit: submit, commandReturn: commandReturn, deadline: deadline, completion: completion) }
             return
         }
         let board = NSPasteboard.general
@@ -212,7 +213,7 @@ enum TextDelivery {
         log.info("Paste dispatched; auto-submit requested: \(submit)")
         poll(pending)
         // Dispatch does not prove that the renderer processed the event yet.
-        if submit {submitAfterPaste(pending, completion: completion)}
+        if submit {submitAfterPaste(pending, commandReturn: commandReturn, completion: completion)}
         else {completion(.dispatched)}
     }
 
@@ -223,12 +224,12 @@ enum TextDelivery {
     static func submissionReady(confirmed:Bool,elapsed:TimeInterval)->Bool {
         confirmed || elapsed>=0.75
     }
-    private static func submitAfterPaste(_ pending: PasteLease, completion: @escaping (Result) -> Void) {
+    private static func submitAfterPaste(_ pending: PasteLease, commandReturn: Bool, completion: @escaping (Result) -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             let elapsed=Date().timeIntervalSince(pending.started)
             guard let current=capture(requestElectronAX:false) else {
                 if elapsed<2,NSWorkspace.shared.frontmostApplication?.processIdentifier==pending.target.pid,!IsSecureEventInputEnabled() {
-                    submitAfterPaste(pending,completion:completion)
+                    submitAfterPaste(pending,commandReturn:commandReturn,completion:completion)
                 } else {log.info("Automatic Return skipped: destination unavailable");completion(.submissionSkipped)}
                 return
             }
@@ -242,7 +243,7 @@ enum TextDelivery {
             }
             let ready=submissionReady(confirmed:pending.confirmed,elapsed:elapsed)
             guard ready,modifiersReleased() else {
-                if elapsed<2 {submitAfterPaste(pending,completion:completion)}
+                if elapsed<2 {submitAfterPaste(pending,commandReturn:commandReturn,completion:completion)}
                 else {log.info("Automatic Return skipped: modifier still pressed");completion(.submissionSkipped)}
                 return
             }
@@ -253,9 +254,10 @@ enum TextDelivery {
                 log.info("Automatic Return skipped: could not dispatch key event")
                 completion(.submissionSkipped);return
             }
-            down.flags=[];up.flags=[]
+            let flags:CGEventFlags=commandReturn ? .maskCommand:[]
+            down.flags=flags;up.flags=flags
             down.postToPid(pending.target.pid);up.postToPid(pending.target.pid)
-            log.info("Headset Return dispatched")
+            log.info("Return dispatched\(commandReturn ? " with Command":"")")
             completion(.dispatched)
         }
     }

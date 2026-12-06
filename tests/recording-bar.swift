@@ -83,7 +83,47 @@ import CoreText
         assert(abs(BarMotion.ringNudge(3.2*0.18).height-0.90)<0.001)
         assert(abs(BarMotion.ringNudge(3.2*0.24).dot-1.35)<0.001)
         assert(BarMotion.ringNudge(3.2).dot==1)
-        print("PASS recording bar: geometry, reversible transitions, all four docks, notch safe area, nudge keyframes")
+        // The island: the pill springs open into a bubble for a notice, on every dock.
+        var opening=BarTransition()
+        opening.move(to:RecordingBar.bubble(.bottom),at:0,duration:RecordingBar.noticeOpening,curve:.spring)
+        let peak=stride(from:0.0,through:0.55,by:0.005).map { opening.at($0).length }.max() ?? 0
+        let wide=IslandNotice.size.width
+        assert(peak>wide*1.04 && peak<wide*1.08)
+        assert(abs(opening.at(RecordingBar.noticeOpening).length-wide)<0.0001)
+        // The pill grows from 30 to the banner's height exactly as Figma's island grows 38 → 86.
+        assert(abs(RecordingBar.bubble(.bottom).thickness/BarAppearance.recording.thickness-86.0/38)<0.0001)
+        let switchBack=IslandNotice(layout:.moved(symbol:"laptopcomputer",line:"Moved to MacBook Air Speakers",undo:{}),
+                                    announcement:"Sound now on MacBook Air Speakers")
+        let island=BarSurface(frame:NSRect(x:0,y:0,width:520,height:110))
+        island.visualStyle=RecordingBar.bubble(.bottom);island.notice=switchBack;island.noticeAlpha=1
+        func same(_ a: NSSize,_ b: NSSize) -> Bool { abs(a.width-b.width)<0.001 && abs(a.height-b.height)<0.001 }
+        assert(same(island.bodyRect.size,IslandNotice.size) && abs(island.bodyRect.minY-1)<0.001)
+        assert(same(island.noticeRect.size,island.bodyRect.size) && abs(island.noticeRect.midX-island.bodyRect.midX)<0.001)
+        let button=switchBack.buttonRect(in:island.noticeRect)!
+        assert(island.bodyRect.contains(button))
+        assert(island.action(at:NSPoint(x:button.midX,y:button.midY)) == .noticeButton)
+        assert(island.action(at:NSPoint(x:island.bodyRect.minX+30,y:island.bodyRect.midY)) == .notice)
+        assert(island.action(at:NSPoint(x:island.bodyRect.midX,y:island.bodyRect.maxY+20)) == .none)
+        assert(island.interactionContains(NSPoint(x:island.bodyRect.minX+30,y:island.bodyRect.midY)))
+        for edge in [RecordingBar.Edge.left,.right] {
+            // Side docks: the bubble grows outward from the edge and stays one upright row.
+            island.edge=edge;island.frame=NSRect(x:0,y:0,width:380,height:300)
+            island.visualStyle=RecordingBar.bubble(edge)
+            assert(same(island.bodyRect.size,IslandNotice.size))
+            assert(edge == .left ? abs(island.bodyRect.minX-1)<0.001 : abs(island.bodyRect.maxX-379)<0.001)
+            assert(island.bounds.contains(island.bodyRect))
+        }
+        island.edge = .top;island.frame=NSRect(x:0,y:0,width:520,height:110);island.visualStyle=RecordingBar.bubble(.top)
+        assert(abs(island.bodyRect.maxY-109)<0.001 && same(island.bodyRect.size,IslandNotice.size))
+        island.notice=nil
+        assert(island.action(at:NSPoint(x:island.bodyRect.midX,y:island.bodyRect.midY)) == .primary)
+        // Live dictate's blink: red, off, red, off, red, and it stays red.
+        assert(RecordingBar.blink(0) == 0 && RecordingBar.blink(RecordingBar.blinkLength) == 1)
+        let wave=stride(from:0.0,through:RecordingBar.blinkLength,by:0.01).map(RecordingBar.blink)
+        let dips=zip(wave.dropFirst(),zip(wave,wave.dropFirst(2))).filter { b,ac in b<ac.0 && b<ac.1 && b<0.3 }.count
+        assert(dips == 2)
+        assert(surface.tooltipRect(.secondary).width >= 80)
+        print("PASS recording bar: geometry, reversible transitions, all four docks, notch safe area, nudge keyframes, island bubble, Live dictate")
 
         if CommandLine.arguments.count > 1 && !CommandLine.arguments[1].hasPrefix("--") {
             let folder=URL(fileURLWithPath:CommandLine.arguments[1])
@@ -101,17 +141,18 @@ import CoreText
         defer {
             if let original { defaults.set(original,forKey:key) } else { defaults.removeObject(forKey:key) }
         }
-        var started=0,stopped=0,cancelled=0
+        var started=0,stopped=0,cancelled=0,lived=0
         let bar=RecordingBar(meter:AudioLevelMeter(),primary:{started+=1},stop:{stopped+=1},
-                             cancel:{cancelled+=1})
+                             cancel:{cancelled+=1},live:{lived+=1})
         func wait(_ seconds:Double) { RunLoop.main.run(until:Date(timeIntervalSinceNow:seconds)) }
         bar.setEnabled(true)
         defer { bar.setEnabled(false) }
         let panel=NSApp.windows.first { $0.contentView is BarSurface }!
         let surface=panel.contentView as! BarSurface
         assert(panel.isVisible && !panel.canBecomeKey && !panel.canBecomeMain)
+        // The body starts Hands-free; the ring's red button is Live dictate.
         surface.onAction(.primary);surface.onAction(.secondary)
-        assert(started==2)
+        assert(started==1 && lived==1)
         bar.show(.starting(handsFree:true))
         wait(0.16)
         bar.show(.listening(handsFree:true))
@@ -144,7 +185,69 @@ import CoreText
         assert(!panel.isVisible)
         bar.suppress(false)
         assert(panel.isVisible)
-        print("PASS live window: nonactivating panel, functional controls, recording/processing/idle transitions, four overlay snaps, suppression")
+
+        // The island in the live window: open, click, button, a recording cutting in, waiting, timing out.
+        var switched=0
+        let device=IslandNotice(layout:.device(symbol:"airpods",dimmed:false,caption:"Connected",name:"headsu",end:.check),
+                                announcement:"headsu connected")
+        let live=IslandNotice(layout:.live(on:true,caption:"Live on",title:"Double-tap headsu to talk",stop:nil),
+                              priority:1,announcement:"Live on")
+        let ask=IslandNotice(layout:.action(symbol:"airpods",caption:"Live needs earphones",title:"headsu",button:"Switch",run:{switched+=1}),
+                             priority:1,announcement:"Live needs earphones")
+        bar.notify(device)
+        wait(0.6)
+        assert(surface.notice?.title == "headsu" && surface.noticeAlpha == 1)
+        assert(abs(surface.bodyRect.width-IslandNotice.size.width)<0.001 && abs(surface.bodyRect.height-IslandNotice.size.height)<0.001)
+        // A click on the open bubble folds it, and never starts a dictation.
+        surface.onAction(.notice)
+        wait(0.45)
+        assert(surface.notice == nil && surface.visualStyle == .idle && started == 1 && lived == 1)
+        // The button runs its action, then the bubble folds.
+        bar.notify(ask)
+        wait(0.6)
+        surface.onAction(.noticeButton)
+        wait(0.45)
+        assert(switched == 1 && surface.notice == nil)
+        // A recording takes the pill at once; a notice during it waits until the pill rests.
+        bar.notify(device)
+        wait(0.2)
+        bar.show(.starting(handsFree:true))
+        assert(surface.notice == nil)
+        wait(0.2)
+        bar.show(.listening(handsFree:true))
+        bar.notify(live)
+        wait(0.3)
+        assert(surface.notice == nil && surface.mode == .listening(handsFree:true))
+        bar.show(.resting)
+        wait(1.05)
+        assert(surface.notice?.caption == "Live on" && surface.noticeAlpha == 1)
+        // It folds by itself.
+        wait(live.duration)
+        assert(surface.notice == nil)
+        // With the bar turned off, the pill appears for a notice and goes with it.
+        bar.setEnabled(false)
+        assert(!panel.isVisible)
+        bar.notify(device)
+        wait(0.1)
+        assert(panel.isVisible)
+        bar.dismissNotice()
+        wait(0.45)
+        assert(!panel.isVisible)
+        bar.setEnabled(true)
+        // Live dictate on: the pill turns red and blinks twice, then Live's notice opens (in black).
+        bar.setLive(true)
+        bar.notify(live)
+        wait(0.1)
+        assert(surface.notice == nil && surface.liveTint > 0.5)
+        wait(1.3)
+        assert(surface.notice?.title == live.title && surface.liveTint < 0.01)
+        bar.dismissNotice()
+        wait(0.7)
+        assert(surface.notice == nil && surface.liveTint > 0.99)
+        bar.setLive(false)
+        wait(0.3)
+        assert(surface.liveTint < 0.01)
+        print("PASS live window: nonactivating panel, functional controls, recording/processing/idle transitions, four overlay snaps, suppression, island notices")
     }
 
     /// Fixed reference timestamps exercise the production bar renderer with a

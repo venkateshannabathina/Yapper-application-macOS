@@ -17,12 +17,44 @@ final class Dictation: NSObject {
         didSet { recordingBar.setEnabled(showBar) }
     }
     private let onState: (String, String) -> Void
-    /// Text, delivery id, and whether it was dictated hands-free (earbud double-tap or the
-    /// hands-free shortcut), when the user may be away from the screen.
-    private let onFinal: (String, UUID, Bool) -> Void
+    /// Text, delivery id, and the mode it was dictated in (see DictationMode).
+    private let onFinal: (String, UUID, DictationMode) -> Void
+    /// Live turned on or off (Host mirrors it in the menu bar and Settings).
+    var onLive: (Bool) -> Void = { _ in }
+    /// Live on or off, or why it couldn't turn on: Host shows it on the pill (`notify`).
+    var onLiveNotice: (LiveNotice) -> Void = { _ in }
+    // Live's settings (Settings → Modes), set by Host.
+    /// Press Return after Live pastes.
+    var liveSends = true
+    /// Press ⌘ Return instead of Return.
+    var liveCommandReturn = false
+    /// Chimes when a Live recording starts and stops listening.
+    var chimes = true
+    /// Hands-free stops itself after this much quiet once you've spoken (0: never).
+    var handsFreeSilence: TimeInterval = 0
+    /// Live is on: earbud taps and the wired earphone button dictate. Off at every launch.
+    private(set) var liveOn = false
+    /// False while setup or the shortcut editor fills the window: Live's buttons are released.
+    private var liveAllowed = false
+    private var earbudTaps = true
+    private var earphoneWatch: Timer?
+    private var earphonesMissing = 0
+    private var doublePress = DoublePress()
+    /// Fn taps: double-tap the hold shortcut for Hands-free.
+    private var holdTaps = HoldTaps()
+    /// The earphones Live turned on with, to name them if they disconnect.
+    private var liveDevice: AudioOutput?
     private enum Phase { case idle, requesting, recording, processing, delivering }
     private enum Trigger { case button, hold, handsFree, headset, bluetoothEarbuds }
     private var trigger = Trigger.button
+    /// Fixed for the whole recording, because the trigger is.
+    private var mode: DictationMode {
+        switch trigger {
+        case .hold: .dictate
+        case .button, .handsFree: .handsFree
+        case .headset, .bluetoothEarbuds: .live
+        }
+    }
     private var phase = Phase.idle
     private var generation = UUID()
     private var localMicrophone: LocalMicrophoneCapture?
@@ -48,7 +80,8 @@ final class Dictation: NSObject {
     private var lastTranscript = ""
     private var recoveryPanel: NSPanel?
     private let meter=AudioLevelMeter()
-    private lazy var recordingBar=RecordingBar(meter:meter,primary:{[weak self] in self?.toggleHandsFree()},stop:{[weak self] in self?.stop()},cancel:{[weak self] in self?.cancel()})
+    private lazy var recordingBar=RecordingBar(meter:meter,primary:{[weak self] in self?.toggleHandsFree()},stop:{[weak self] in self?.stop()},
+                                               cancel:{[weak self] in self?.cancel()},live:{[weak self] in self?.toggleLive()})
     /// Ends an earbud-mic recording when the user stops talking (see `watchForSilence`).
     private var silenceWatch: Timer?
     private lazy var bluetoothEarbuds:BluetoothEarbuds={
@@ -63,17 +96,16 @@ final class Dictation: NSObject {
     }()
     private lazy var shortcuts:GlobalShortcutRouter={
         let router=GlobalShortcutRouter()
-        router.onHoldDown={ [weak self] in guard let self,self.phase == .idle else{return false};self.begin(.hold);return true }
-        router.onHoldUp={ [weak self] in if self?.trigger == .hold{self?.stop()} }
-        router.onHeadsetDown={ [weak self] in guard let self,self.phase == .idle else{return false};self.begin(.headset);return true }
-        router.onHeadsetUp={ [weak self] in if self?.trigger == .headset{self?.stop()} }
-        router.onToggle={ [weak self] in self?.toggleHandsFree() }
+        router.onHoldDown={ [weak self] in self?.holdDown() ?? false }
+        router.onHoldUp={ [weak self] in self?.holdUp() }
+        router.onHeadsetPress={ [weak self] in self?.toggleWiredButton() }
+        router.onToggle={ [weak self] in self?.handsFreeShortcut() }
         router.onCancel={ [weak self] in self?.cancel() }
         router.onRecover={ [weak self] in self?.pasteLastTranscript() }
         return router
     }()
 
-    init(onState: @escaping (String, String) -> Void, onFinal: @escaping (String, UUID, Bool) -> Void) {
+    init(onState: @escaping (String, String) -> Void, onFinal: @escaping (String, UUID, DictationMode) -> Void) {
         self.onState=onState;self.onFinal=onFinal
     }
 
@@ -89,17 +121,132 @@ final class Dictation: NSObject {
     }
     func suspendShortcuts(){shortcuts.suspend()}
     func refreshShortcutPermissions(){shortcuts.refreshPermissions()}
-    func setBluetoothEarbudsEnabled(_ enabled:Bool){bluetoothEarbuds.setEnabled(enabled)}
+    /// `allowed`: the main window is showing (not setup or the shortcut editor).
+    /// `earbudTaps`: Settings → Modes → Double-tap earbuds.
+    func setLiveInputs(allowed:Bool,earbudTaps:Bool){
+        liveAllowed=allowed;self.earbudTaps=earbudTaps
+        applyLiveInputs()
+    }
+    /// Earbud Play/Pause and the wired earphone button belong to Yapper only while Live is on;
+    /// otherwise they keep controlling music.
+    private func applyLiveInputs(){
+        bluetoothEarbuds.setEnabled(liveAllowed && liveOn && earbudTaps)
+        shortcuts.setHeadsetEnabled(liveAllowed && liveOn)
+    }
 
     private func toggleBluetoothEarbuds(){
+        guard liveOn else{return}
         if phase == .idle {begin(.bluetoothEarbuds)}
         else if trigger == .bluetoothEarbuds {stop()}
     }
 
+    /// The wired earphone button: press to start, press again to stop (some remotes only send a
+    /// short click, so it is not held).
+    private func toggleWiredButton(){
+        guard liveOn else{return}
+        if phase == .idle {begin(.headset)}
+        else if trigger == .headset {stop()}
+    }
+
+    /// The hold shortcut (Fn) went down. Held, it dictates; double-tapped, it starts Hands-free;
+    /// pressed during Hands-free, it stops it. True when this press is a hold (its release stops it).
+    private func holdDown() -> Bool {
+        let busy = phase == .requesting || phase == .recording
+        if busy && (trigger == .handsFree || trigger == .button) { stop(); return false }
+        guard phase == .idle else { return false }
+        if holdTaps.pressed(at: ProcessInfo.processInfo.systemUptime) { begin(.handsFree); return false }
+        begin(.hold)
+        return true
+    }
+    private func holdUp() {
+        guard trigger == .hold else { return }
+        // A tap is the first half of a double tap (or a slip): drop it rather than paste nothing.
+        if holdTaps.released(at: ProcessInfo.processInfo.systemUptime), phase == .requesting || phase == .recording { discard() }
+        else { stop() }
+    }
+
+    /// The pill's body, and one press of the hands-free shortcut.
     func toggleHandsFree() {
         if phase == .idle { begin(.handsFree) }
         else if trigger == .handsFree { stop() }
     }
+
+    /// The hands-free shortcut: one press starts or stops Hands-free; two quick presses turn Live
+    /// on or off.
+    private func handsFreeShortcut() {
+        let liveRecording = mode == .live && (phase == .requesting || phase == .recording)
+        if doublePress.press(at: ProcessInfo.processInfo.systemUptime, canBegin: phase == .idle || liveRecording) {
+            // The first press started Hands-free a moment ago (nothing said yet), or a Live
+            // recording is under way. Either way it is dropped, never pasted or sent.
+            if phase == .requesting || phase == .recording { discard() }
+            toggleLive()
+            return
+        }
+        toggleHandsFree()
+    }
+
+    // MARK: Live
+
+    func toggleLive() {
+        if liveOn { setLive(false, notice: .off) } else { turnLiveOn() }
+    }
+    /// The X on the "Live dictate on" notice.
+    func turnLiveOff() { if liveOn { setLive(false, notice: .off) } }
+
+    /// Turns Live on if the sound plays through earphones; otherwise says why it can't.
+    func turnLiveOn() {
+        guard liveAllowed, !liveOn else { return }
+        guard let earphones = Earphones.current() else {
+            chime("Basso")
+            onLiveNotice(Earphones.connected().first.map { .needsOutput($0, current: AudioOutputs.defaultOutput()) } ?? .needsEarphones)
+            return
+        }
+        log.notice("Live on with \(earphones.name, privacy: .public)")
+        liveDevice = earphones
+        setLive(true, notice: .on(earphones, earbudTaps: earbudTaps))
+    }
+
+    private func setLive(_ on: Bool, notice: LiveNotice) {
+        guard on != liveOn else { return }
+        // Turning Live off mid-sentence drops that recording rather than sending half of it.
+        if !on && mode == .live && (phase == .requesting || phase == .recording) { discard() }
+        liveOn = on
+        if !on { log.notice("Live off") }
+        applyLiveInputs()
+        watchEarphones()
+        chime(on ? "Glass" : "Bottle")
+        // The pill turns red and blinks first; the notice opens once it has.
+        recordingBar.setLive(on)
+        onLiveNotice(notice)
+        onLive(on)
+    }
+
+    /// While Live is on, checks every second that earphones are still connected.
+    private func watchEarphones() {
+        earphoneWatch?.invalidate(); earphoneWatch = nil; earphonesMissing = 0
+        guard liveOn else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if Earphones.anyConnected() { self.earphonesMissing = 0; return }
+            self.earphonesMissing += 1
+            // Two checks in a row, so a momentary route change doesn't end Live.
+            if self.earphonesMissing >= 2 { self.earphonesGone() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        earphoneWatch = timer
+    }
+
+    /// Earphones out: a Live recording keeps what was said so far, and Live turns off.
+    private func earphonesGone() {
+        if mode == .live && phase == .recording {
+            deliveryWarning = "Earphones disconnected, so recording stopped there."
+            stop()
+        } else if mode == .live && phase == .requesting { cancel() }
+        setLive(false, notice: .offDisconnected(liveDevice))
+    }
+
+    /// macOS's own alert sounds, played to the sound output (your earphones while Live is on).
+    private func chime(_ name: String) { NSSound(named: NSSound.Name(name))?.play() }
 
     private func begin(_ source: Trigger) {
         guard phase == .idle else { return }
@@ -114,7 +261,9 @@ final class Dictation: NSObject {
         phase = .requesting
         target = TextDelivery.capture()
         reserveEscape()
-        recordingBar.show(.starting(handsFree:source == .button || source == .handsFree || source == .bluetoothEarbuds))
+        // Your cue that Live is listening when you're not looking at the screen.
+        if mode == .live && chimes { chime("Tink") }
+        recordingBar.show(.starting(handsFree: source != .hold))
         onState("requesting", "Checking microphone and speech access…")
         switch SFSpeechRecognizer.authorizationStatus() {
         case .authorized: checkMicrophone(id)
@@ -193,12 +342,15 @@ final class Dictation: NSObject {
         phase = .recording
         showHUD("Listening")
         onState("recording", "Listening…")
-        if trigger == .bluetoothEarbuds && !tapOnLocalMic { watchForSilence(id)
-        }
+        // Live on the earbuds' own mic ends itself after 2 s of quiet: with that mic on, a second
+        // double-tap would go to Siri. Hands-free can stop itself too, if set in Settings.
+        if mode == .live && device.isBluetooth { watchForSilence(id, quiet: 2, giveUp: 10) }
+        else if mode == .handsFree && handsFreeSilence > 0 { watchForSilence(id, quiet: handsFreeSilence, giveUp: nil) }
     }
 
-    /// Stops after 2 s of quiet once speech was heard; cancels if nothing is said within 10 s.
-    private func watchForSilence(_ id: UUID) {
+    /// Stops after `quiet` seconds without speech, once speech was heard. With `giveUp`, cancels
+    /// if nothing is said by then; without it, a recording where no speech was heard keeps going.
+    private func watchForSilence(_ id: UUID, quiet: TimeInterval, giveUp: TimeInterval?) {
         let began = ProcessInfo.processInfo.systemUptime
         var lastVoice: TimeInterval?
         silenceWatch?.invalidate()
@@ -206,8 +358,8 @@ final class Dictation: NSObject {
             guard let self, self.generation == id, self.phase == .recording else { timer.invalidate(); return }
             let now = ProcessInfo.processInfo.systemUptime
             if self.meter.sample() > 0.35 { lastVoice = now }   // about -40 dB: speech, not room noise
-            if let heard = lastVoice, now - heard > 2.0 { timer.invalidate(); self.stop() }
-            else if lastVoice == nil, now - began > 10 { timer.invalidate(); self.cancel() }
+            if let heard = lastVoice, now - heard > quiet { timer.invalidate(); self.stop() }
+            else if lastVoice == nil, let giveUp, now - began > giveUp { timer.invalidate(); self.cancel() }
         }
     }
 
@@ -306,7 +458,8 @@ final class Dictation: NSObject {
             return
         }
         resetSession()
-        submitOnDelivery = trigger == .bluetoothEarbuds || (trigger == .headset && missing == 0)
+        // Only Live sends by itself; Hold to talk and Hands-free leave the text for you to check.
+        submitOnDelivery = mode == .live && liveSends
         log.notice("Transcript completed; unavailable chunks: \(missing), auto-submit: \(self.submitOnDelivery)")
         if missing > 0 {
             deliveryWarning = "Some audio could not be recognized. The available transcript was saved."
@@ -314,13 +467,14 @@ final class Dictation: NSObject {
         phase = .delivering
         deliveryID = id
         showHUD("Processing")
-        onFinal(text, id, trigger == .bluetoothEarbuds || trigger == .handsFree)
+        onFinal(text, id, mode)
     }
 
     func stop() {
         if phase == .requesting { cancel(); return }
         guard phase == .recording else { return }
         silenceWatch?.invalidate(); silenceWatch = nil
+        if mode == .live && chimes { chime("Pop") }
         phase = .processing
         target = TextDelivery.atRelease(target)
         stopAudio()
@@ -336,6 +490,16 @@ final class Dictation: NSObject {
         target = nil
         recordingBar.show(.resting)
         onState("idle", "Cancelled.")
+    }
+
+    /// Drops the recording without a "Cancelled." notice: it was only the first of two presses,
+    /// or Live was turned off mid-sentence.
+    private func discard() {
+        guard phase != .idle && phase != .delivering else { return }
+        resetSession()
+        target = nil
+        recordingBar.show(.resting)
+        onState("idle", "")
     }
 
     private func stopAudio() {
@@ -402,13 +566,13 @@ final class Dictation: NSObject {
     }
 
     /// Test hook: treat typed text as a just-finished dictation (see YAPPER_TEST_SEND in Host).
-    func deliverTyped(_ text: String, handsFree: Bool = false) {
+    func deliverTyped(_ text: String, mode: DictationMode = .dictate) {
         guard phase == .idle else { return }
         let id = UUID()
         submitOnDelivery = false
         target = TextDelivery.capture()
         phase = .delivering; deliveryID = id
-        onFinal(text, id, handsFree)
+        onFinal(text, id, mode)
     }
 
     /// The delivery ID protects against a callback from an earlier recording.
@@ -418,7 +582,7 @@ final class Dictation: NSObject {
         let destination = target
         target = nil
         let submit = submitOnDelivery
-        TextDelivery.insert(text, into: destination, submit: submit) { [weak self] outcome in
+        TextDelivery.insert(text, into: destination, submit: submit, commandReturn: submit && liveCommandReturn) { [weak self] outcome in
             guard let self, self.deliveryID == id else { return }
             if outcome == .submissionSkipped {self.deliveryWarning = "Text pasted. Press Enter to submit."}
             self.finishInHub(id)
@@ -546,8 +710,13 @@ final class Dictation: NSObject {
         }
     }
 
+    /// Opens the recording pill into a bubble for a notice (Live, earphones, sound output). It waits
+    /// while a recording is on the pill, so dictation is never covered.
+    func notify(_ notice: IslandNotice) { recordingBar.notify(notice) }
+    func dismissNotice() { recordingBar.dismissNotice() }
+
     private func showHUD(_ message: String) {
-        if message=="Listening" {recordingBar.show(.listening(handsFree:trigger == .handsFree || trigger == .button || trigger == .bluetoothEarbuds))}
+        if message=="Listening" {recordingBar.show(.listening(handsFree: trigger != .hold))}
         else if message=="Processing" {recordingBar.show(.processing)}
         else {recordingBar.show(.message(message))}
     }

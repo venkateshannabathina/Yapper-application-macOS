@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ApplicationServices
+import CoreAudio
 import os
 
 final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -14,6 +15,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var ready = false
     private var onboardingShortcutsSuspended = false
     private var replies: ReplyInbox?
+    /// Notices at the top of the screen: Live on/off, earphones connecting, the sound moving.
+    private let soundOutputs = SoundOutputWatcher()
     private var dataFolder = URL(fileURLWithPath: NSTemporaryDirectory())
 
     lazy var voice: Dictation = Dictation(onState: { [weak self] state, message in
@@ -24,29 +27,34 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if state == "recording" && self.recordingStart == nil { self.recordingStart = Date(); self.recordingEnd = nil }
         if state == "idle" || state == "error" { self.recordingStart = nil; self.recordingEnd = nil }
+        // Any new recording interrupts an answer being read aloud, so the mic doesn't hear it.
+        if state == "requesting" { MainActor.assumeIsolated { Speaker.shared.stop() } }
         model.speechState=state;model.speechMessage=message
-    }, onFinal: { [weak self] raw, id, handsFree in
+    }, onFinal: { [weak self] raw, id, mode in
         guard let self, let model=self.model else { return }
         let duration = self.recordingStart.map { Int((self.recordingEnd ?? Date()).timeIntervalSince($0) * 1000) } ?? 0
+        // Only Live is away from the screen: it gets summaries, answers read back and the agent
+        // detours below. Hold to talk and Hands-free behave the same way at the desk.
+        let live = mode == .live
         // "ChatGPT, …" / "Claude, …" goes to that app; history keeps the message without the name.
         if let route = AgentRoute.parse(raw) {
-            Logger(subsystem:"studio.yapper.local",category:"Routing").notice("Dictation for \(route.agent.name, privacy: .public), hands-free: \(handsFree)")
+            Logger(subsystem:"studio.yapper.local",category:"Routing").notice("Dictation for \(route.agent.name, privacy: .public), mode: \(mode.rawValue, privacy: .public)")
             // At the desk with ChatGPT open: the message goes into the chat on screen. That chat
             // can't report back over MCP, so no summary is expected (no request id, no tag).
-            // Hands-free always gets a summary, so it runs through Codex below instead.
-            let live = route.agent == .chatGPT && !(handsFree && CodexRunner.executable != nil)
+            // Live always gets a summary, so it runs through Codex below instead.
+            let onScreen = route.agent == .chatGPT && !(live && CodexRunner.executable != nil)
                 && route.agent.appURL.flatMap { route.agent.running(at: $0) } != nil
             // The tag lets the agent's report (via yapper-mcp) find this dictation again.
             let requestID=String(UUID().uuidString.prefix(4))
-            var extra:[String:Any]=["agent":route.agent.name,"handsFree":handsFree]
-            if !live { extra["requestID"]=requestID }
+            var extra:[String:Any]=["agent":route.agent.name,"mode":mode.rawValue,"live":live]
+            if !onScreen { extra["requestID"]=requestID }
             let result=model.recordTranscript(route.message,duration:duration,extra:extra)
             self.voice.rememberTranscript(result.text)
-            if live {
+            if onScreen {
                 self.voice.send(result.text,to:route.agent,id:id){sent in if !sent {model.notify("Could not send to \(route.agent.name). Text is available for copying.")}}
                 return
             }
-            // ChatGPT closed, or hands-free: run the request through ChatGPT's own Codex in the background and
+            // ChatGPT closed, or Live: run the request through ChatGPT's own Codex in the background and
             // show its answer as the summary.
             if route.agent == .chatGPT, CodexRunner.executable != nil {
                 self.voice.finishInHub(id)
@@ -69,12 +77,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return
         }
-        // Hands-free into ChatGPT's or Claude's window: once the message is sent, read the answer
+        // Live into ChatGPT's or Claude's window: once the message is sent, read the answer
         // back from that window and show it summarized under the bubble.
         let front=NSWorkspace.shared.frontmostApplication
-        let watched=handsFree ? front.flatMap(Agent.owning) : nil
+        let watched=live ? front.flatMap(Agent.owning) : nil
         let requestID=String(UUID().uuidString.prefix(4))
-        let result=model.recordTranscript(raw,duration:duration,extra:watched.map{["agent":$0.name,"requestID":requestID,"handsFree":true]} ?? [:])
+        var extra:[String:Any]=["mode":mode.rawValue,"live":live]
+        if let agent=watched { extra["agent"]=agent.name;extra["requestID"]=requestID }
+        let result=model.recordTranscript(raw,duration:duration,extra:extra)
         self.voice.rememberTranscript(result.text)
         if let agent=watched, let pid=front?.processIdentifier {
             self.voice.insert(result.text,id:id){ [weak self] inserted,submitted in
@@ -117,13 +127,37 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onShortcutSuspend={ [weak self] in self?.voice.suspendShortcuts() }
         model.onShortcutApply={ [weak self] config in self?.voice.installShortcuts(config) }
         model.onShortcutRestore={ [weak self] config in self?.voice.installShortcuts(config,allowPartial:true) }
-        // "Read summary aloud": Hands-free only (default), Always, or Never; the chat's speaker
-        // button switches it on and off.
+        // "Read summary aloud": Live only (default), Always, or Never; the chat's speaker
+        // button switches it on and off. Live reads only into earphones, never the Mac's speakers.
         model.onReplyAttached={ entry in
             guard let reply=entry.reply, !reply.failed else { return }
             MainActor.assumeIsolated {
                 let mode=YapperSettingsStore.shared.readAloud
-                if mode == .always || (mode == .handsFreeOnly && entry.handsFree) { Speaker.shared.say(Speaker.passage(reply)) }
+                if mode == .always || (mode == .handsFreeOnly && entry.live && Earphones.current() != nil) { Speaker.shared.say(Speaker.passage(reply)) }
+            }
+        }
+        model.onToggleLive={ [weak self] in self?.voice.toggleLive() }
+        voice.onLive={ [weak self] on in
+            guard let self else { return }
+            self.model.liveOn=on
+            self.status?.button?.image=NSImage(systemSymbolName:on ? "headphones":"waveform",accessibilityDescription:on ? "Yapper · Live dictate on":"Yapper")
+            if !on { MainActor.assumeIsolated { Speaker.shared.stop() } }
+        }
+        voice.onLiveNotice={ [weak self] notice in
+            guard let self else { return }
+            self.voice.notify(.live(notice, useEarphones: { [weak self] earphones in
+                // "Use earbuds": play the sound through them, then turn Live on once macOS has switched.
+                AudioOutputs.makeDefault(earphones.id)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self?.voice.turnLiveOn() }
+            }, stopLive: { [weak self] in self?.voice.turnLiveOff() }))
+        }
+        soundOutputs.onEvent={ [weak self] event in
+            let undo: (AudioOutput) -> Void = { old in AudioOutputs.makeDefault(old.id) }
+            // Bluetooth earphones that connect without taking the sound: show their charge if macOS has it.
+            if case .connected(let device, nil) = event, device.earphones == .bluetooth {
+                EarphoneBattery.lookUp(device.name) { level in self?.voice.notify(.device(event, battery: level, undo: undo)) }
+            } else {
+                self?.voice.notify(.device(event, undo: undo))
             }
         }
         replies=ReplyInbox(folder:disk.folder.appendingPathComponent("replies")){ [weak self] reply,requestID in
@@ -132,8 +166,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Test-only: with an isolated test profile, YAPPER_TEST_SEND="ChatGPT, …" runs that text through
         // the same path as a finished dictation, so routing can be checked without speaking.
         if env["YAPPER_DATA_DIR"] != nil, let typed=env["YAPPER_TEST_SEND"], !typed.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline:.now()+2){ [weak self] in self?.voice.deliverTyped(typed,handsFree:env["YAPPER_TEST_HANDSFREE"] != nil) }
+            let live=env["YAPPER_TEST_LIVE"] != nil || env["YAPPER_TEST_HANDSFREE"] != nil
+            DispatchQueue.main.asyncAfter(deadline:.now()+2){ [weak self] in self?.voice.deliverTyped(typed,mode:live ? .live : .dictate) }
         }
+        #if YAPPER_DEV
+        // Development builds: YAPPER_PREVIEW_ISLAND=1 plays the island's notices after launch.
+        if env["YAPPER_PREVIEW_ISLAND"] != nil { DispatchQueue.main.asyncAfter(deadline:.now()+2){ [weak self] in self?.previewIsland() } }
+        #endif
         // Siri-style window: wide, unified toolbar (traffic lights centred in a 52 pt bar), no
         // portrait aspect lock. SiriMainView draws the toolbar buttons and the dark theme.
         window=NSWindow(contentRect:NSRect(x:0,y:0,width:914,height:680),
@@ -171,7 +210,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let model else{return}
         voice.localeIdentifier=model.locale;voice.showBar=model.showBar;voice.contextWords=model.contextWords
         voice.microphoneUID=model.settings["microphoneUID"] as? String ?? ""
-        voice.setBluetoothEarbudsEnabled(ready && !model.setupShown && !model.shortcutEditorOpen && model.bluetoothEarbudsEnabled)
+        voice.setLiveInputs(allowed:ready && !model.setupShown && !model.shortcutEditorOpen,earbudTaps:model.bluetoothEarbudsEnabled)
+        MainActor.assumeIsolated {
+            let s=YapperSettingsStore.shared
+            voice.liveSends=s.autoSend;voice.liveCommandReturn=s.sendKey == .commandReturn
+            voice.chimes=s.sounds;voice.handsFreeSilence=TimeInterval(s.silenceStop.rawValue)
+        }
+        soundOutputs.setEnabled(ready && !check && model.deviceNotices)
         // The main window is always the dark Siri look; sign-in and setup keep their light design.
         if let window { window.appearance = NSAppearance(named: model.setupShown ? .aqua : .darkAqua) }
         if ready && !model.shortcutEditorOpen {
@@ -199,6 +244,32 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @MainActor @objc func signOut() {Account.shared.signOut()}
     @objc func copyLastTranscript() {voice.copyLastTranscript()}
+    /// Same as pressing the hands-free shortcut twice.
+    @objc func toggleLive() {voice.toggleLive()}
+    #if YAPPER_DEV
+    /// Development builds: plays every island notice once, with this Mac's devices where possible.
+    @objc func previewIsland() {
+        let speakers=AudioOutputs.all().first{ $0.earphones == nil } ?? AudioOutput(id:0,uid:"speakers",name:"MacBook Air Speakers",transport:kAudioDeviceTransportTypeBuiltIn)
+        let buds=Earphones.connected().first ?? AudioOutput(id:0,uid:"buds",name:"AirPods Pro",transport:kAudioDeviceTransportTypeBluetooth)
+        let wired=AudioOutput(id:0,uid:"jack",name:"MacBook Air Speakers",transport:kAudioDeviceTransportTypeBuiltIn,headphoneJack:true)
+        let samples:[IslandNotice]=[
+            .device(.connected(buds,movedFrom:speakers),undo:{ _ in }),
+            .live(.on(buds,earbudTaps:true),useEarphones:{ _ in },stopLive:{}),
+            .live(.off,useEarphones:{ _ in }),
+            .device(.soundMoved(from:buds,to:speakers),undo:{ _ in }),
+            .live(.needsOutput(buds,current:speakers),useEarphones:{ _ in }),
+            .device(.connected(wired,movedFrom:nil),undo:{ _ in }),
+            .device(.connected(buds,movedFrom:nil),battery:75,undo:{ _ in }),
+            .device(.disconnected(buds,nowOn:speakers),undo:{ _ in }),
+            .live(.offDisconnected(buds),useEarphones:{ _ in }),
+            .live(.needsEarphones,useEarphones:{ _ in }),
+        ]
+        for (i,notice) in samples.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline:.now()+Double(i)*4.2){ [weak self] in self?.voice.dismissNotice()
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.5){ self?.voice.notify(notice) } }
+        }
+    }
+    #endif
     @objc func testInsertion() {voice.testInsertion();model.notify("Focus an empty text field now")}
     func menus() {
         let bar=NSMenu(),app=NSMenu()
@@ -208,10 +279,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         MainActor.assumeIsolated { if let update=Updates.shared.menuItem() {app.addItem(update)} }
         app.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
         app.addItem(withTitle:"Copy last transcript",action:#selector(copyLastTranscript),keyEquivalent:"").target=self
+        app.addItem(withTitle:"Live dictate",action:#selector(toggleLive),keyEquivalent:"").target=self
         #if YAPPER_DEV   // development builds only (build.sh); releases never show these
         app.addItem(.separator())
         app.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         app.addItem(withTitle:"Test insertion…",action:#selector(testInsertion),keyEquivalent:"").target=self
+        app.addItem(withTitle:"Preview island notices",action:#selector(previewIsland),keyEquivalent:"").target=self
         #endif
         app.addItem(.separator())
         app.addItem(withTitle:"Sign Out",action:#selector(signOut),keyEquivalent:"").target=self
@@ -226,6 +299,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let tray=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         tray.button?.image=NSImage(systemSymbolName:"waveform",accessibilityDescription:"Yapper")
         let menu=NSMenu();menu.addItem(withTitle:"Open Yapper",action:#selector(showHome),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"Live dictate",action:#selector(toggleLive),keyEquivalent:"").target=self
+        menu.addItem(.separator())
         menu.addItem(withTitle:"New Session",action:#selector(newSession),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:"").target=self
         MainActor.assumeIsolated { if let update=Updates.shared.menuItem() {menu.addItem(update)} }
@@ -234,6 +309,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #if YAPPER_DEV
         menu.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Test insertion…",action:#selector(testInsertion),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"Preview island notices",action:#selector(previewIsland),keyEquivalent:"").target=self
         #endif
         menu.addItem(.separator());menu.addItem(withTitle:"Quit Yapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         tray.menu=menu;status=tray
@@ -248,6 +324,10 @@ extension Host: NSMenuItemValidation {
         case #selector(signOut)?: return MainActor.assumeIsolated {Account.shared.signedIn}
         case #selector(showSettings)?,#selector(newSession)?,#selector(showPermissions)?: return model.screen == .main
         case #selector(showOnboarding)?: return model.screen != .signIn
+        case #selector(toggleLive)?:
+            // A tick while Live is on; turning it on needs the main window (its result shows there).
+            item.state=model.liveOn ? .on:.off
+            return model.liveOn || model.screen == .main
         default: return true
         }
     }

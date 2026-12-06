@@ -35,7 +35,7 @@ struct AgentsPage: View {
                     .fixedSize()
                 }
                 SettingsRow(title: "Read summary aloud",
-                            hint: "Hands-free only: speaks when you're away from the screen, stays quiet while you dictate.") {
+                            hint: "Live only: reads the answer in your earphones when you talked through them; stays quiet at the desk.") {
                     HStack(spacing: 8) {
                         Button {
                             speaker.speak(Speaker.sample(for: settings.summaryStyle))

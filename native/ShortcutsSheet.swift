@@ -31,9 +31,9 @@ struct ShortcutsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     ShortcutSection(model: model, role: .hold, title: "Hold to talk",
-                                    desc: "Press and hold, speak, then release to type it.")
+                                    desc: "Press and hold, speak, then release to type it. Double-tap it for hands-free.")
                     ShortcutSection(model: model, role: .handsFree, title: "Hands-free mode",
-                                    desc: "Press once to start, again to stop.")
+                                    desc: "Press once to start, again to stop. Press twice quickly to turn Live dictate on or off (earphones needed).")
                     if model.shortcutCapture != nil {
                         Text("Press your keys together, then release to confirm. Esc cancels.")
                             .font(Type.rowHint).foregroundStyle(Ink.muted)

@@ -20,7 +20,8 @@ private enum BarTypography {
 /// The layout grows inward from the chosen screen edge.
 /// Icons and labels remain upright at every dock.
 final class BarSurface: NSView {
-    enum Action { case primary, secondary, finish, cancel, none }
+    /// notice: a click on the open island; noticeButton: its button ("Switch", ↩).
+    enum Action { case primary, secondary, finish, cancel, notice, noticeButton, none }
     enum Tooltip: Equatable { case dictate, secondary, finish, cancel }
     var edge: RecordingBar.Edge = .bottom
     var mode: RecordingBar.Mode = .resting { didSet { updateAccessibility() } }
@@ -33,6 +34,15 @@ final class BarSurface: NSView {
     var tooltipAlpha = 0.0
     var shortcut = "fn"
     var hiddenForDrag = false
+    /// How red the pill is: 1 while Live dictate is on (RecordingBar blinks it twice as Live starts).
+    var liveTint = 0.0
+    /// The notice the pill is open for (IslandNotice.swift), its content's opacity, seconds since
+    /// it opened (for its moving parts), and whether the pointer is on its button.
+    var notice: IslandNotice? { didSet { noticeSerial += 1;updateAccessibility() } }
+    var noticeAlpha = 0.0
+    var noticeTime = 0.0
+    var noticeHover = false
+    private var noticeSerial = 0
     var pressed: Bool { initial != nil }
     var onAction: (Action)->Void = {_ in}
     var onDrag: (NSPoint)->Void = {_ in}
@@ -43,6 +53,7 @@ final class BarSurface: NSView {
     private var lastRendering: Rendering?
     private let cancelButton = AccessibleBarButton(label:"Cancel recording")
     private let finishButton = AccessibleBarButton(label:"Finish and paste")
+    private let noticeButton = AccessibleBarButton(label:"Switch")
 
     private struct Rendering: Equatable {
         var style: BarAppearance
@@ -54,24 +65,43 @@ final class BarSurface: NSView {
         var spinner: Double
         var hidden: Bool
         var edge: RecordingBar.Edge
+        var notice: Int
+        var noticeAlpha: Double
+        var noticeClock: Double
+        var noticeHover: Bool
+        var liveTint: Double
     }
+    /// Live dictate's red: the pill while Live is on, and the middle of the ring that turns it on.
+    static let liveRed = NSColor(srgbRed:250/255.0,green:53/255.0,blue:50/255.0,alpha:1)   // Figma's #FA3532
+    static let liveRim = NSColor(srgbRed:0.55,green:0.08,blue:0.06,alpha:1)
     override init(frame: NSRect) { super.init(frame:frame);setup() }
     required init?(coder: NSCoder) { super.init(coder:coder);setup() }
     private func setup() {
         setAccessibilityElement(true);setAccessibilityRole(.button);updateAccessibility()
         cancelButton.target=self;cancelButton.action=#selector(cancelClicked)
         finishButton.target=self;finishButton.action=#selector(finishClicked)
-        addSubview(cancelButton);addSubview(finishButton)
-        cancelButton.isHidden=true;finishButton.isHidden=true
+        noticeButton.target=self;noticeButton.action=#selector(noticeClicked)
+        addSubview(cancelButton);addSubview(finishButton);addSubview(noticeButton)
+        cancelButton.isHidden=true;finishButton.isHidden=true;noticeButton.isHidden=true
     }
+    @objc private func noticeClicked() { onAction(.noticeButton) }
     @objc private func cancelClicked() { onAction(.cancel) }
     @objc private func finishClicked() { onAction(.finish) }
 
     func updateDrawing() {
         let next=Rendering(style:visualStyle,nudge:nudge,heights:visualStyle.waveform>0 ? heights:[],
                            brightness:meterBrightness,tooltip:tooltip,alpha:tooltipAlpha,
-                           spinner:visualStyle.spinner>0 ? progress:0,hidden:hiddenForDrag,edge:edge)
+                           spinner:visualStyle.spinner>0 ? progress:0,hidden:hiddenForDrag,edge:edge,
+                           notice:notice == nil ? 0:noticeSerial,noticeAlpha:notice == nil ? 0:noticeAlpha,
+                           noticeClock:notice?.animated == true && noticeAlpha>0 ? noticeTime:0,noticeHover:noticeHover,
+                           liveTint:liveTint)
         if next != lastRendering { lastRendering=next;needsDisplay=true }
+        let button=noticeAlpha>0.5 ? notice.flatMap { $0.buttonRect(in:noticeRect) }:nil
+        noticeButton.isHidden=button == nil
+        if let button {
+            if noticeButton.frame != button { noticeButton.frame=button }
+            noticeButton.setAccessibilityLabel(notice?.buttonLabel)
+        }
         let actionsVisible=visualStyle.actions>0.8 && !hiddenForDrag && mode != .processing
         cancelButton.isHidden = !actionsVisible;finishButton.isHidden = !actionsVisible
         if actionsVisible {
@@ -80,6 +110,7 @@ final class BarSurface: NSView {
         }
     }
     private func updateAccessibility() {
+        if let notice { setAccessibilityLabel(notice.announcement);return }
         switch mode {
         case .resting: setAccessibilityLabel("Start dictation")
         case .starting: setAccessibilityLabel("Starting dictation")
@@ -89,7 +120,7 @@ final class BarSurface: NSView {
         case .message(let text): setAccessibilityLabel(text)
         }
     }
-    override func accessibilityPerformPress() -> Bool { onAction(.primary);return true }
+    override func accessibilityPerformPress() -> Bool { onAction(notice == nil ? .primary:.notice);return true }
 
     private func point(_ u: Double,_ v: Double) -> NSPoint {
         switch edge {
@@ -104,6 +135,11 @@ final class BarSurface: NSView {
         return NSRect(x:min(a.x,b.x),y:min(a.y,b.y),width:abs(a.x-b.x),height:abs(a.y-b.y))
     }
     var bodyRect: NSRect { rect(0,visualStyle.thickness/2+1,visualStyle.length,visualStyle.thickness) }
+    /// The notice's content: the open island's size, upright, centred on the pill as it grows.
+    var noticeRect: NSRect {
+        let body=bodyRect,size=IslandNotice.size
+        return NSRect(x:body.midX-size.width/2,y:body.midY-size.height/2,width:size.width,height:size.height)
+    }
     func idleContains(_ p: NSPoint) -> Bool {
         let idle=BarAppearance.idle
         return rect(0,idle.thickness/2+1,idle.length,idle.thickness).insetBy(dx:-4,dy:-4).contains(p)
@@ -121,7 +157,7 @@ final class BarSurface: NSView {
     private func text(for kind: Tooltip) -> String {
         switch kind {
         case .dictate: return shortcut.isEmpty ? "Dictate" : "Dictate "+shortcut
-        case .secondary: return "Hands-free"
+        case .secondary: return "Live dictate"
         case .finish: return "Finish and paste"
         case .cancel: return "Cancel"
         }
@@ -145,6 +181,10 @@ final class BarSurface: NSView {
         }
     }
     func action(at p: NSPoint) -> Action {
+        if let notice {
+            if let button=notice.buttonRect(in:noticeRect),button.insetBy(dx:-3,dy:-3).contains(p) { return .noticeButton }
+            return bodyRect.insetBy(dx:-4,dy:-4).contains(p) ? .notice:.none
+        }
         if visualStyle.actions>0.8 {
             if leftButton.insetBy(dx:-2,dy:-2).contains(p) { return .cancel }
             if rightButton.insetBy(dx:-2,dy:-2).contains(p) { return .finish }
@@ -186,8 +226,11 @@ final class BarSurface: NSView {
         let growth=BarMotion.clamp(a.darkness/0.83)
         let black=BarMotion.clamp((a.darkness-0.83)/0.17)
         let rim=NSColor(white:1-0.69*growth-0.153*black,alpha:0.5+0.5*growth)
-        capsule(body,fill:NSColor(white:0.157*(1-black)*growth,alpha:0.55+0.45*growth),
-                border:rim,line:1)
+        let fill=NSColor(white:0.157*(1-black)*growth,alpha:0.55+0.45*growth)
+        // Live dictate on: the pill is red (a notice's bubble stays black).
+        let tint=BarMotion.clamp(liveTint)
+        capsule(body,fill:tint>0.001 ? fill.blended(withFraction:tint,of:Self.liveRed) ?? fill:fill,
+                border:tint>0.001 ? rim.blended(withFraction:tint,of:Self.liveRim) ?? rim:rim,line:1)
         if a.microphone>0.001 { drawMic(at:body.center,alpha:a.microphone) }
         if a.ring>0.001 { drawRing() }
         if a.waveform>0.001 {
@@ -218,6 +261,15 @@ final class BarSurface: NSView {
         }
         if case .message(let message)=mode {
             drawText(message,center:body.center,font:.systemFont(ofSize:11,weight:.medium))
+        }
+        if let notice,noticeAlpha>0.001 {
+            // Clipped to the pill, so the growing shape reveals the content.
+            context.saveGState()
+            let radius=min(body.width,body.height)/2
+            NSBezierPath(roundedRect:body,xRadius:radius,yRadius:radius).addClip()
+            context.setAlpha(noticeAlpha)
+            notice.draw(in:noticeRect,time:noticeTime,buttonHover:noticeHover)
+            context.restoreGState()
         }
         if let tooltip,tooltipAlpha>0.001 {
             context.saveGState();context.setAlpha(tooltipAlpha)
@@ -252,14 +304,9 @@ final class BarSurface: NSView {
         let diameter=11*alpha
         let circle=NSBezierPath(ovalIn:NSRect(x:r.midX-diameter/2,y:r.midY-diameter/2,width:diameter,height:diameter))
         NSColor(white:1,alpha:alpha).setStroke();circle.lineWidth=1.6;circle.stroke()
+        // Live dictate: a red middle, like a record button.
         capsule(NSRect(x:r.midX-2.8*alpha,y:r.midY-2.8*alpha,width:5.6*alpha,height:5.6*alpha),
-                fill:NSColor(white:1,alpha:alpha),border:nil)
-        if nudge.dot>0.001 {
-            let d=8*nudge.dot
-            capsule(NSRect(x:r.maxX-d/2-4,y:r.maxY-d/2-4,width:d,height:d),
-                    fill:NSColor(calibratedRed:0.38,green:0.74,blue:0.64,alpha:alpha),
-                    border:NSColor(white:1,alpha:alpha),line:1.5)
-        }
+                fill:Self.liveRed.withAlphaComponent(alpha),border:nil)
     }
     private func drawAction(at p: NSPoint,check: Bool,scale: Double,opacity: Double) {
         func pt(_ x:Double,_ y:Double)->NSPoint { NSPoint(x:p.x+x*scale,y:p.y+y*scale) }

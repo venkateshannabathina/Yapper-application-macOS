@@ -364,7 +364,8 @@ final class GlobalShortcutRouter {
     private var modifierBindings=[UInt32:Set<UInt32>]()
     private var modifierState=ShortcutModifierState()
     private let headset=HeadsetButtonMonitor()
-    private var headsetActive=false
+    /// The wired earphone button is claimed only while Live is on; otherwise it controls music.
+    private var headsetEnabled=false
     private var escape:EventHotKeyRef?
     private var suspended=false
     private static let signature:OSType=0x46444B31
@@ -372,20 +373,17 @@ final class GlobalShortcutRouter {
     private static let recoverID:UInt32=4
     var onHoldDown:()->Bool={false};var onHoldUp:()->Void={};var onToggle:()->Void={};var onCancel:()->Void={}
     var onRecover:()->Void={}
-    var onHeadsetDown:()->Bool={false};var onHeadsetUp:()->Void={}
+    /// The wired earphone button was pressed (Live: press to start, press again to stop).
+    var onHeadsetPress:()->Void={}
     init(){
         headset.onDown={[weak self] in
-            guard let self,!self.suspended,self.activeHold==nil,!self.headsetActive else{return}
-            self.headsetActive=self.onHeadsetDown()
+            guard let self,!self.suspended,self.headsetEnabled,self.activeHold==nil else{return}
+            self.onHeadsetPress()
         }
-        headset.onUp={[weak self] in
-            guard let self,self.headsetActive else{return}
-            self.headsetActive=false;self.onHeadsetUp()
-        }
-        headset.onDisconnect={[weak self] in
-            guard let self,self.headsetActive else{return}
-            self.headsetActive=false;self.onCancel()
-        }
+    }
+    func setHeadsetEnabled(_ enabled:Bool){
+        guard enabled != headsetEnabled else{return}
+        headsetEnabled=enabled;refreshPermissions()
     }
     deinit{clear();releaseEscape();if let handler{RemoveEventHandler(handler)}}
     private func installHandler()->Bool{
@@ -429,7 +427,7 @@ final class GlobalShortcutRouter {
         return unavailable.isEmpty ? nil:"Unavailable: \(unavailable.joined(separator:" · ")). Other shortcuts are still enabled."
     }
     func refreshPermissions(){
-        if !suspended,CGPreflightPostEventAccess() {headset.start()} else {headset.stop()}
+        if !suspended,headsetEnabled,CGPreflightPostEventAccess() {headset.start()} else {headset.stop()}
         guard !suspended,!modifierBindings.isEmpty else {removeModifierMonitoring();return}
         if modifierLocal==nil {
             modifierLocal=NSEvent.addLocalMonitorForEvents(matching:.flagsChanged){[weak self] event in
