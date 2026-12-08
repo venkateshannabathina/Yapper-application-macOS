@@ -4,7 +4,7 @@ import CryptoKit
 // "login via browser": the standard OAuth 2.0 authorization-code flow with PKCE (RFC 7636),
 // the same one Clerk, Auth0 and Supabase's OAuth server offer, so the website can use any of
 // them or its own. Everything here is plain data in and out, so it is unit tested on its own
-// (tests/account-check.swift); Account.swift does the browser, network and Keychain parts.
+// (tests/account-check.swift); Account.swift does the browser and network parts; SessionFile.swift saves the session.
 
 /// Where the website's sign-in lives. Set in Info.plist, or for development with
 /// `defaults write studio.yapper.local YapperAuth… <value>` (see WEBSITE_LOGIN.md).
@@ -76,7 +76,7 @@ struct AccountUser: Codable, Equatable {
     var name: String?
 }
 
-/// What the Keychain keeps between launches.
+/// What SessionFile keeps between launches.
 struct AccountSession: Codable, Equatable {
     var tokens: AuthTokens
     var user: AccountUser?

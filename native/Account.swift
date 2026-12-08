@@ -1,9 +1,8 @@
 import AppKit
-import Security
 import os
 
-/// Who is signed in to Yapper's website. Owns the browser sign-in and the saved session;
-/// the protocol details live in AccountProtocol.swift.
+/// Who is signed in to Yapper's website. Owns the browser sign-in and the saved session
+/// (SessionFile.swift); the protocol details live in AccountProtocol.swift.
 @MainActor final class Account: ObservableObject {
     static let shared = Account()
 
@@ -24,7 +23,7 @@ import os
     private var refreshing: Task<String, Error>?
     private let log = Logger(subsystem: "studio.yapper.local", category: "Account")
 
-    private init() { session = SessionKeychain.load() }
+    private init() { session = SessionFile.load() }
 
     /// Opens the website's sign-in page in the default browser. The website sends people
     /// back to `yapper://auth/callback`, which arrives in `handle(_:)`.
@@ -61,7 +60,7 @@ import os
     }
 
     func signOut() {
-        SessionKeychain.delete()
+        SessionFile.delete()
         refreshing?.cancel(); refreshing = nil
         attempts = [:]; session = nil; phase = .idle
         log.notice("Signed out")
@@ -83,7 +82,7 @@ import os
             let (data, response) = try await URLSession.shared.data(for: AuthProtocol.tokenRequest(attempt.config, code: code, pkce: attempt.pkce))
             let tokens = try AuthProtocol.parseTokens(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0, now: Date())
             let session = AccountSession(tokens: tokens, user: await fetchUser(attempt.config, tokens))
-            try SessionKeychain.save(session)
+            try SessionFile.save(session)
             attempts = [:]
             self.session = session
             phase = .idle
@@ -112,7 +111,7 @@ import os
         catch { if status == 400 || status == 401 { signOut() }; throw error }   // a rejected refresh ends the session
         var updated = old
         updated.tokens = tokens
-        try SessionKeychain.save(updated)
+        try SessionFile.save(updated)
         session = updated
         return tokens.accessToken
     }
@@ -122,37 +121,4 @@ import os
         if error is URLError { return "Couldn't reach the website. Check your connection and try again." }
         return error.localizedDescription
     }
-}
-
-/// The session in the login keychain. Only apps with Yapper's signature can read it back.
-private enum SessionKeychain {
-    static var item: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "studio.yapper") + ".account",
-         kSecAttrAccount as String: "session"]
-    }
-
-    static func load() -> AccountSession? {
-        var query = item
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(AccountSession.self, from: data)
-    }
-
-    static func save(_ session: AccountSession) throws {
-        let data = try JSONEncoder().encode(session)
-        var status = SecItemUpdate(item as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status == errSecItemNotFound {
-            var add = item
-            add[kSecValueData as String] = data
-            add[kSecAttrLabel as String] = "Yapper sign-in"
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            status = SecItemAdd(add as CFDictionary, nil)
-        }
-        guard status == errSecSuccess else { throw AuthError(message: "Couldn't save the sign-in to your Keychain (error \(status)).") }
-    }
-
-    static func delete() { SecItemDelete(item as CFDictionary) }
 }

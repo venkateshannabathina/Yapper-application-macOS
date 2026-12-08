@@ -40,7 +40,8 @@ sign-in; signing back in goes straight to the main window. To add a screen, add 
 `AppScreen` and a rule to `AppFlow.screen` with a test, never a flag in a view.
 
 **State has one owner.** `FlowModel` owns dictation, permissions and the screen; `Account`
-owns the signed-in session (Keychain); `Store` owns window UI state such as the sidebar and
+owns the signed-in session (`SessionFile.swift`: a private file in its data folder, not the
+Keychain, which asked for your password after every rebuild); `Store` owns window UI state such as the sidebar and
 Settings tab; `Updates` owns Sparkle. Views read state and call methods on its owner; they
 don't keep copies.
 
