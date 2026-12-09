@@ -63,7 +63,7 @@ fi
 if [ -n "$sparkle_flags" ]; then mkdir -p "$bundle/Frameworks"; ditto "$sparkle" "$bundle/Frameworks/Sparkle.framework"; fi
 cp native/Assets/OnboardingArt.png native/Assets/OnboardingWordmark.svg native/Assets/OnboardingSky.mp4 "$bundle/Resources/"
 cp native/Assets/Figtree.ttf native/Assets/Figtree-OFL.txt "$bundle/Resources/"
-swift -module-cache-path "$PWD/build/swift-cache" native/Assets/generate-icon.swift native/Assets/YapperIcon.svg "$bundle/Resources/YapperIcon.icns"
+swift -module-cache-path "$PWD/build/swift-cache" native/Assets/generate-icon.swift native/Assets/YapperAppIcon.png "$bundle/Resources/YapperIcon.icns"
 # Nested code first, inside out: Sparkle's helpers, then the framework, then yapper-mcp.
 # Notarization needs every program in the app signed with the Developer ID and hardened runtime.
 sign() {

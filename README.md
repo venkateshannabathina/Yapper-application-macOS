@@ -1,6 +1,6 @@
 # Yapper
 
-<img src="native/Assets/YapperIcon.svg" width="112" alt="Yapper Fn key icon">
+<img src="native/Assets/YapperAppIcon.png" width="112" alt="Yapper hand logo icon">
 
 An original macOS voice-dictation application inspired by the public desktop experience of Wispr Flow. No Wispr source code, service credentials, or proprietary backend is required.
 
