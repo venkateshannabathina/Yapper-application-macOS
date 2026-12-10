@@ -40,6 +40,19 @@ import os
     }
 
     /// The browser's answer. False for links that aren't the sign-in callback.
+    /// For a browser that didn't open: puts a fresh sign-in link on the clipboard to paste into
+    /// one, and waits for it like `signIn()` does.
+    @discardableResult func copySignInLink() -> Bool {
+        guard let config = AuthConfig.current() else { phase = .failed("Sign-in isn't set up in this build yet."); return false }
+        claimCallback()
+        let attempt = Attempt(config: config, pkce: PKCE()), state = PKCE.random()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(AuthProtocol.authorizeURL(config, pkce: attempt.pkce, state: state).absoluteString, forType: .string)
+        attempts[state] = attempt
+        phase = .waitingForBrowser
+        return true
+    }
+
     /// Every copy of Yapper (an installed one and a development build, say) answers `yapper://`,
     /// and macOS sends the website's callback to whichever it picks, which then ignores a sign-in
     /// it didn't start. So the copy that starts one makes itself the handler first.
@@ -49,6 +62,11 @@ import os
         NSWorkspace.shared.setDefaultApplication(at: me, toOpenURLsWithScheme: "yapper") { [log] error in
             if let error { log.error("Couldn't take the yapper:// sign-in callback: \(error.localizedDescription, privacy: .public)") }
         }
+    }
+
+    /// Back on the "Waiting for browser…" card. The page already opened still works if finished.
+    func cancelSignIn() {
+        if phase == .waitingForBrowser { phase = .idle }
     }
 
     @discardableResult func handle(_ url: URL) -> Bool {

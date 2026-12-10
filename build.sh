@@ -61,7 +61,9 @@ if [ "$release" = 1 ]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $YAPPER_BUNDLE_ID" -c "Add :SUFeedURL string $YAPPER_FEED_URL" "$bundle/Info.plist"
 fi
 if [ -n "$sparkle_flags" ]; then mkdir -p "$bundle/Frameworks"; ditto "$sparkle" "$bundle/Frameworks/Sparkle.framework"; fi
-cp native/Assets/OnboardingArt.png native/Assets/OnboardingWordmark.svg native/Assets/OnboardingSky.mp4 "$bundle/Resources/"
+# The onboarding cards (Onboarding*.swift): the wordmark, the hand, the sky videos, the keyboard, the Claude mark.
+cp native/Assets/OnboardingWordmark.svg native/Assets/OnboardingHand.png native/Assets/OnboardingWelcome.mp4 \
+    native/Assets/OnboardingClouds.mp4 native/Assets/OnboardingKeyboard.jpg native/Assets/OnboardingClaude.svg "$bundle/Resources/"
 cp native/Assets/Figtree.ttf native/Assets/Figtree-OFL.txt "$bundle/Resources/"
 swift -module-cache-path "$PWD/build/swift-cache" native/Assets/generate-icon.swift native/Assets/YapperAppIcon.png "$bundle/Resources/YapperIcon.icns"
 # Nested code first, inside out: Sparkle's helpers, then the framework, then yapper-mcp.
