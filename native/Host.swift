@@ -237,7 +237,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } else {voice.refreshShortcutPermissions()}
         }
     }
-    @objc func showHome() {window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
+    /// A sign-in link can start Yapper and arrive before its window exists; the window then
+    /// shows when launching finishes.
+    @objc func showHome() {guard let window else{return};window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
     @objc func showSettings() {showHome();MainActor.assumeIsolated { Store.shared.showingSettings = true }}
     @objc func showOnboarding() {showHome();model.replayWelcome()}
     /// Also in the menu-bar menu; opens the window so you see the empty session.

@@ -29,6 +29,7 @@ import os
     /// back to `yapper://auth/callback`, which arrives in `handle(_:)`.
     func signIn() {
         guard let config = AuthConfig.current() else { phase = .failed("Sign-in isn't set up in this build yet."); return }
+        claimCallback()
         let attempt = Attempt(config: config, pkce: PKCE()), state = PKCE.random()
         guard NSWorkspace.shared.open(AuthProtocol.authorizeURL(config, pkce: attempt.pkce, state: state)) else {
             phase = .failed("Couldn't open your browser."); return
@@ -39,6 +40,17 @@ import os
     }
 
     /// The browser's answer. False for links that aren't the sign-in callback.
+    /// Every copy of Yapper (an installed one and a development build, say) answers `yapper://`,
+    /// and macOS sends the website's callback to whichever it picks, which then ignores a sign-in
+    /// it didn't start. So the copy that starts one makes itself the handler first.
+    private func claimCallback() {
+        let me = Bundle.main.bundleURL
+        if NSWorkspace.shared.urlForApplication(toOpen: URL(string: "yapper://auth/callback")!) == me { return }
+        NSWorkspace.shared.setDefaultApplication(at: me, toOpenURLsWithScheme: "yapper") { [log] error in
+            if let error { log.error("Couldn't take the yapper:// sign-in callback: \(error.localizedDescription, privacy: .public)") }
+        }
+    }
+
     @discardableResult func handle(_ url: URL) -> Bool {
         guard let callback = AuthProtocol.parseCallback(url) else { return false }
         let state: String?
