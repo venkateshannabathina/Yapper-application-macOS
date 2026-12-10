@@ -52,6 +52,7 @@ TESTS=(
     "island-notice-check|native/IslandNotice.swift native/Island.swift native/BarMotion.swift native/AudioOutputs.swift native/LiveMode.swift"
     "session-file-check|native/SessionFile.swift native/AccountProtocol.swift native/DataFolder.swift"
     "shortcut-config-check|native/Shortcuts.swift native/Microphones.swift"
+    "speech-attempts-check|native/SpeechAttempts.swift"
     "text-delivery-check|native/TextDelivery.swift"
 )
 

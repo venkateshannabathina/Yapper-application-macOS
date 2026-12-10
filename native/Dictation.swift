@@ -73,6 +73,13 @@ final class Dictation: NSObject {
     private var retryPartial = ""
     private var assembled = ""
     private var failedChunks = 0
+    /// On this Mac or Apple's server, per try (see SpeechAttempts). Kept across recordings.
+    private var attempts = SpeechAttempts()
+    /// Whether the current try of `activeChunk` runs on this Mac, and whether its first try did.
+    private var chunkOnDevice = false
+    private var firstTryOnDevice = false
+    /// The recognizer's last failure in this recording: shown if no text came out of it.
+    private var speechError: String?
     private var deliveryWarning = ""
     private var submitOnDelivery = false
     private let log=Logger(subsystem:"studio.yapper.local",category:"DictationAudio")
@@ -395,6 +402,7 @@ final class Dictation: NSObject {
         }
         activeChunk = pendingChunks.removeFirst()
         chunkAttempt = 0
+        firstTryOnDevice = false
         currentPartial = ""
         retryPartial = ""
         recognizeChunk()
@@ -407,7 +415,10 @@ final class Dictation: NSObject {
         currentPartial = ""
         let stream = SFSpeechAudioBufferRecognitionRequest()
         stream.shouldReportPartialResults = true
-        stream.requiresOnDeviceRecognition = service.supportsOnDeviceRecognition
+        // On this Mac first where it has a model; the retry uses Apple's server (SpeechAttempts).
+        chunkOnDevice = attempts.onDevice(locale: service.locale.identifier,
+                                          supported: service.supportsOnDeviceRecognition, attempt: chunkAttempt)
+        stream.requiresOnDeviceRecognition = chunkOnDevice
         stream.contextualStrings = Array((Agent.allCases.map(\.name) + contextWords.filter { !$0.isEmpty }).prefix(100))
         stream.taskHint = .dictation
         if #available(macOS 13.0, *) { stream.addsPunctuation = true }
@@ -449,17 +460,32 @@ final class Dictation: NSObject {
         finalDeadline?.cancel(); finalDeadline = nil
         task?.cancel(); task = nil; request = nil
         let partial = currentPartial.trimmingCharacters(in: .whitespacesAndNewlines)
+        let failure = error.map { $0 as NSError }
+        if let failure {
+            let place = chunkOnDevice ? "on this Mac" : "on Apple's server"
+            log.notice("Speech try \(self.chunkAttempt + 1) failed \(place, privacy: .public): \(failure.domain, privacy: .public) \(failure.code) \(failure.localizedDescription, privacy: .public)")
+        }
         if error != nil && chunk.meaningful && chunkAttempt == 0 {
             retryPartial = partial
+            firstTryOnDevice = chunkOnDevice
             chunkAttempt = 1
             recognizeChunk()
             return
+        }
+        let locale = recognizer?.locale.identifier ?? localeIdentifier
+        if chunkAttempt == 1, error == nil, !partial.isEmpty,
+           attempts.retryRecognized(locale: locale, firstTryOnDevice: firstTryOnDevice) {
+            log.notice("On-device speech failed for \(locale, privacy: .public) and Apple's server worked: using the server for it until Yapper quits")
         }
         let text = partial.isEmpty || (error != nil && retryPartial.count > partial.count) ? retryPartial : partial
         if !text.isEmpty {
             assembled = SegmentTranscript.merge(assembled, text, overlapping: chunk.overlap > 0)
         }
         if chunk.meaningful && (error != nil || text.isEmpty) { failedChunks += 1 }
+        if let failure, chunk.meaningful, text.isEmpty,
+           !SpeechAttempts.isNoSpeech(domain: failure.domain, code: failure.code) {
+            speechError = failure.localizedDescription
+        }
         activeChunk = nil
         currentPartial = ""; retryPartial = ""
         if phase == .recording && !assembled.isEmpty { onState("recording", assembled) }
@@ -472,8 +498,10 @@ final class Dictation: NSObject {
         let id = generation
         let missing = failedChunks
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            if capture?.heardSpeech == true { fail("No speech was recognized. Try again.", pill: "Didn't catch that") }
-            else { endUnheard() }
+            if capture?.heardSpeech == true {
+                let message = SpeechAttempts.emptyResult(error: speechError)
+                fail(message.detail, pill: message.pill)
+            } else { endUnheard() }
             return
         }
         resetSession()
@@ -544,6 +572,7 @@ final class Dictation: NSObject {
         currentPartial = ""
         retryPartial = ""
         failedChunks = 0
+        speechError = nil
         phase = .idle
         shortcuts.releaseEscape()
     }
@@ -562,7 +591,10 @@ final class Dictation: NSObject {
     /// A quick tap just ends; a longer silent hold says why nothing was typed.
     private func endUnheard() {
         let brief = (capture?.recordedSeconds ?? 0) < 0.6
-        log.notice("No speech heard; nothing typed")
+        // Speech counts from VoiceActivity.speechLevel (about -44 dBFS): the loudest level shows
+        // whether the microphone was simply too quiet.
+        let loudest = capture.map { 20 * log10(Double(max($0.loudestLevel, 0.000_001))) } ?? -120
+        log.notice("No speech heard (loudest \(loudest, format: .fixed(precision: 1)) dBFS); nothing typed")
         resetSession()
         target = nil
         if brief { recordingBar.show(.resting) } else { recordingBar.flash("Didn't catch that") }
