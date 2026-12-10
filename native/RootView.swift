@@ -87,7 +87,10 @@ struct RootView: View {
                 .background(Palette.content)
         }
         .overlay(alignment: .top) {
-            TopEdgeBlur().frame(height: M.topBlurHeight)
+            // macOS 26 blurs content under the toolbar itself (toolbarTopEdge). Its header
+            // material would also lay a cool blue-grey tint over the warm window: an extra shade.
+            if #available(macOS 26.0, *) { EmptyView() }
+            else { TopEdgeBlur().frame(height: M.topBlurHeight) }
         }
         .overlay(alignment: .topLeading) { ToolbarControls() }
     }

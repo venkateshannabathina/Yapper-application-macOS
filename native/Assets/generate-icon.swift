@@ -3,7 +3,7 @@ import AppKit
 // Render the vector into the standard PNG-based ICNS entries without changing the artwork.
 let args = CommandLine.arguments
 guard args.count == 3, let image = NSImage(contentsOfFile: args[1]) else {
-    fatalError("Usage: swift generate-icon.swift <SVG> <output.icns>")
+    fatalError("Usage: swift generate-icon.swift <SVG or PNG> <output.icns>")
 }
 let output = URL(fileURLWithPath: args[2])
 func uint32(_ value:Int)->Data {var n=UInt32(value).bigEndian;return Data(bytes:&n,count:4)}

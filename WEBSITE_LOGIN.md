@@ -14,7 +14,8 @@ apps such as Slack or Figma sign in. The app side is done (`native/Account.swift
    asks to open Yapper, and macOS hands the link to the app.
 4. The app checks `state`, then POSTs the `code` and its PKCE `code_verifier` to the **token**
    endpoint. It gets an access token and a refresh token back.
-5. The app asks **userinfo** who signed in, saves the session in the macOS Keychain and goes
+5. The app asks **userinfo** who signed in, saves the session privately in its data folder
+   (`session.json`, readable only by your Mac account) and goes
    on to permissions the first time, or straight to the main window after that. Settings →
    Account → Sign Out (or Yapper → Sign Out) removes it and returns to the sign-in page.
 

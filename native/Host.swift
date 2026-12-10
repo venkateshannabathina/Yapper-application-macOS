@@ -14,6 +14,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var check = CommandLine.arguments.contains("--check")
     var ready = false
     private var onboardingShortcutsSuspended = false
+    /// The window's own frame, kept while sign-in and setup fill it as the onboarding card.
+    private var frameBeforeOnboarding: NSRect?
     private var replies: ReplyInbox?
     /// Notices at the top of the screen: Live on/off, earphones connecting, the sound moving.
     private let soundOutputs = SoundOutputWatcher()
@@ -228,6 +230,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         soundOutputs.setEnabled(ready && !check && model.deviceNotices)
         // The main window is always the dark Siri look; sign-in and setup keep their light design.
         if let window { window.appearance = NSAppearance(named: model.setupShown ? .aqua : .darkAqua) }
+        fitWindowToOnboarding()
         if ready && !model.shortcutEditorOpen {
             if model.setupShown {
                 if !onboardingShortcutsSuspended {voice.suspendShortcuts();onboardingShortcutsSuspended=true}
@@ -237,7 +240,30 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } else {voice.refreshShortcutPermissions()}
         }
     }
-    @objc func showHome() {window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
+    /// Sign-in and setup are one 920 × 500 card (OnboardingView): the window takes that size,
+    /// without the toolbar or resizing, then gets its own frame back for the main window.
+    private func fitWindowToOnboarding() {
+        guard let window, let model else{return}
+        if model.setupShown {
+            guard frameBeforeOnboarding == nil else{return}
+            frameBeforeOnboarding=window.frame
+            window.toolbar?.isVisible=false
+            window.styleMask.remove(.resizable)
+            let card=NSSize(width:920,height:500)
+            var frame=window.frame
+            frame.origin.x+=(frame.width-card.width)/2;frame.origin.y+=(frame.height-card.height)/2
+            frame.size=card
+            window.setFrame(frame,display:true,animate:false)
+        } else if let saved=frameBeforeOnboarding {
+            frameBeforeOnboarding=nil
+            window.styleMask.insert(.resizable)
+            window.toolbar?.isVisible=true
+            window.setFrame(saved,display:true,animate:false)
+        }
+    }
+    /// A sign-in link can start Yapper and arrive before its window exists; the window then
+    /// shows when launching finishes.
+    @objc func showHome() {guard let window else{return};window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
     @objc func showSettings() {showHome();MainActor.assumeIsolated { Store.shared.showingSettings = true }}
     @objc func showOnboarding() {showHome();model.replayWelcome()}
     /// Also in the menu-bar menu; opens the window so you see the empty session.

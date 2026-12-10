@@ -65,13 +65,15 @@ struct SidebarView: View {
 }
 
 extension View {
-    /// Lets content scroll under the 52 pt toolbar band (where `TopEdgeBlur` blurs it);
-    /// the resting first item still starts at y = 52.
+    /// Lets content scroll under the 52 pt toolbar band, blurred there; the resting first
+    /// item still starts at y = 52. macOS 26 blurs it with the system's soft edge, which shows
+    /// nothing while nothing is under the toolbar; older systems use `TopEdgeBlur`.
     @ViewBuilder func toolbarTopEdge() -> some View {
         if #available(macOS 26.0, *) {
             self.safeAreaBar(edge: .top, spacing: 0) {
                 Color.clear.frame(height: M.toolbarHeight)
             }
+            .scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             self.contentMargins(.top, M.toolbarHeight, for: .scrollContent)   // pre-macOS 26
         }

@@ -46,9 +46,11 @@ TESTS=(
     "live-mode-check|native/LiveMode.swift native/AudioOutputs.swift"
     "long-dictation-check|native/SpeechSegments.swift"
     "native-format|native/TranscriptProcessor.swift"
+    "onboarding-path-check|native/OnboardingPath.swift"
     "native-profile|native/ProfileStore.swift native/TranscriptProcessor.swift"
     "recording-bar|native/BarMotion.swift native/BarSurface.swift native/RecordingBar.swift native/AudioLevelMeter.swift native/IslandNotice.swift"
     "island-notice-check|native/IslandNotice.swift native/Island.swift native/BarMotion.swift native/AudioOutputs.swift native/LiveMode.swift"
+    "session-file-check|native/SessionFile.swift native/AccountProtocol.swift native/DataFolder.swift"
     "shortcut-config-check|native/Shortcuts.swift native/Microphones.swift"
     "text-delivery-check|native/TextDelivery.swift"
 )
