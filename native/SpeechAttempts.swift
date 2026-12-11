@@ -52,6 +52,16 @@ struct SpeechAttempts {
         domain == "kAFAssistantErrorDomain" && code == 1110
     }
 
+    /// Apple's "Siri and Dictation are disabled" (kLSRErrorDomain 201): macOS's own Dictation is
+    /// off in System Settings → Keyboard, and Apple Speech refuses every request, on this Mac or
+    /// its server, until it is turned on. Retrying is pointless.
+    static func isDictationOff(domain: String, code: Int) -> Bool {
+        domain == "kLSRErrorDomain" && code == 201
+    }
+
+    /// What a recording says when macOS Dictation is off: how to turn it on.
+    static let dictationOff = "Dictation is turned off in macOS. Turn it on in System Settings → Keyboard → Dictation, then try again."
+
     /// What the pill and Yapper's window say when a recording with speech in it gave no text.
     /// `error` is the recognizer's last failure, if it failed: that is shown instead of blaming
     /// the speaker, so the real reason is visible.
@@ -59,6 +69,7 @@ struct SpeechAttempts {
         guard let reason = error?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty else {
             return ("Didn't catch that", "No speech was recognized. Try again.")
         }
+        if reason == dictationOff { return ("Turn on Dictation", dictationOff) }
         return ("Couldn't transcribe", "Speech recognition failed: \(reason)")
     }
 }

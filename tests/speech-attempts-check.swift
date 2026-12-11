@@ -47,6 +47,11 @@ import Foundation
         let failed = SpeechAttempts.emptyResult(error: "Siri and Dictation are disabled")
         assert(failed.pill == "Couldn't transcribe")
         assert(failed.detail == "Speech recognition failed: Siri and Dictation are disabled")
+        // macOS Dictation switched off: say how to turn it on instead of "Didn't catch that".
+        assert(SpeechAttempts.isDictationOff(domain: "kLSRErrorDomain", code: 201))
+        assert(!SpeechAttempts.isDictationOff(domain: "kAFAssistantErrorDomain", code: 201))
+        let off = SpeechAttempts.emptyResult(error: SpeechAttempts.dictationOff)
+        assert(off.pill == "Turn on Dictation" && off.detail.contains("System Settings → Keyboard → Dictation"))
         print("PASS: a recognizer failure says so; only an empty result says \"Didn't catch that\".")
     }
 }

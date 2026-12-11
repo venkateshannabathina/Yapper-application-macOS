@@ -473,8 +473,11 @@ final class Dictation: NSObject {
             log.notice("Speech try \(self.chunkAttempt + 1) failed \(place, privacy: .public): \(failure.domain, privacy: .public) \(failure.code) \(failure.localizedDescription, privacy: .public)")
         }
         let noSpeech = failure.map { SpeechAttempts.isNoSpeech(domain: $0.domain, code: $0.code) } ?? false
-        if let failure, !noSpeech, chunkFailure == nil { chunkFailure = failure.localizedDescription }
-        if chunk.meaningful,
+        let dictationOff = failure.map { SpeechAttempts.isDictationOff(domain: $0.domain, code: $0.code) } ?? false
+        if let failure, !noSpeech, chunkFailure == nil {
+            chunkFailure = dictationOff ? SpeechAttempts.dictationOff : failure.localizedDescription
+        }
+        if chunk.meaningful, !dictationOff,
            SpeechAttempts.shouldRetry(attempt: chunkAttempt, failed: error != nil, empty: partial.isEmpty,
                                       firstTryOnDevice: chunkAttempt == 0 ? chunkOnDevice : firstTryOnDevice) {
             if partial.count > retryPartial.count { retryPartial = partial }
