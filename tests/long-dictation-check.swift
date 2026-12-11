@@ -47,7 +47,7 @@ import AVFoundation
 
         // An accidental tap or a silent hold must never reach the recognizer (it typed "No").
         // Each step is 0.1 s of audio at a constant level.
-        func recording(_ steps: [(level: Float, tenths: Int)]) -> (heard: Bool, chunks: [SpeechSegments.Chunk], seconds: Double) {
+        func recording(_ steps: [(level: Float, tenths: Int)]) -> (heard: Bool, chunks: [SpeechSegments.Chunk], seconds: Double, loudest: Float) {
             let segments = SpeechSegments()
             for step in steps {
                 let data = input.floatChannelData![0]
@@ -55,11 +55,12 @@ import AVFoundation
                 for _ in 0..<step.tenths { _ = segments.append(input) }
             }
             segments.finish()
-            return (segments.heardSpeech, segments.drain(), segments.recordedSeconds)
+            return (segments.heardSpeech, segments.drain(), segments.recordedSeconds, segments.loudestLevel)
         }
         let silentHold = recording([(0.002, 15)])            // a quiet room, 1.5 s
         assert(!silentHold.heard && silentHold.chunks.allSatisfy { !$0.meaningful })
         assert(abs(silentHold.seconds - 1.5) < 0.0001)
+        assert(abs(silentHold.loudest - 0.002) < 0.00001, "The log reports the loudest level heard")
         let keyClick = recording([(0.001, 3), (0.05, 1), (0.001, 3)])   // a click under 0.15 s
         assert(!keyClick.heard && keyClick.chunks.allSatisfy { !$0.meaningful })
         let shortWord = recording([(0.001, 3), (0.03, 3), (0.001, 2)])  // "No." said for real

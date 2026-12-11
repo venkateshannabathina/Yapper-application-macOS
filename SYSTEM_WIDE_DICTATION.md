@@ -53,7 +53,7 @@ Bluetooth gesture recording deliberately picks a non-Bluetooth microphone: the u
 
 Electron's accessibility reference: https://www.electronjs.org/docs/latest/tutorial/accessibility
 
-The actual speech recognizer is Apple Speech, with on-device recognition preferred when supported. This is independent code, not the Wispr backend.
+The actual speech recognizer is Apple Speech, with on-device recognition tried first when supported; a piece it fails on is retried on Apple's server (and on the Mac again if offline). This is independent code, not the Wispr backend.
 
 ## Acceptance tests on the Mac
 

@@ -73,6 +73,20 @@ final class Dictation: NSObject {
     private var retryPartial = ""
     private var assembled = ""
     private var failedChunks = 0
+    /// On this Mac or Apple's server, per try (see SpeechAttempts). Kept across recordings.
+    private var attempts = SpeechAttempts()
+    /// Whether the current try of `activeChunk` runs on this Mac, and whether its first try did.
+    private var chunkOnDevice = false
+    private var firstTryOnDevice = false
+    /// Whether the first try's failure says something about the Mac's model (not "no speech").
+    private var firstTryCounts = false
+    /// The first real failure among the current piece's tries: a later "no speech" doesn't hide it.
+    private var chunkFailure: String?
+    /// Whether macOS 26's engine (ModernSpeech) already had its go at `activeChunk`.
+    private var chunkModernTried = false
+    private var modernTask: Task<Void, Never>?
+    /// The recognizer's last failure in this recording: shown if no text came out of it.
+    private var speechError: String?
     private var deliveryWarning = ""
     private var submitOnDelivery = false
     private let log=Logger(subsystem:"studio.yapper.local",category:"DictationAudio")
@@ -311,8 +325,8 @@ final class Dictation: NSObject {
     }
 
     private func beginRecording(_ id: UUID) {
-        guard let service = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier)),
-              service.isAvailable else {
+        let service = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier))
+        guard service?.isAvailable == true || ModernSpeech.usable(locale: localeIdentifier) else {
             fail("Speech recognition is unavailable. Check the language and network, then try again.", pill: "Speech unavailable")
             return
         }
@@ -395,19 +409,39 @@ final class Dictation: NSObject {
         }
         activeChunk = pendingChunks.removeFirst()
         chunkAttempt = 0
+        firstTryOnDevice = false
+        firstTryCounts = false
+        chunkFailure = nil
+        chunkModernTried = false
         currentPartial = ""
         retryPartial = ""
         recognizeChunk()
     }
 
     private func recognizeChunk() {
-        guard let chunk = activeChunk, let service = recognizer else { return }
+        guard let chunk = activeChunk else { return }
+        // macOS 26's engine first: it doesn't depend on macOS Dictation being on. Anything it
+        // can't do goes to SFSpeechRecognizer below, as before.
+        if !chunkModernTried, ModernSpeech.usable(locale: localeIdentifier) {
+            chunkModernTried = true
+            recognizeModern(chunk)
+            return
+        }
+        guard let service = recognizer else {
+            completeChunk(error: NSError(domain: "Yapper.Speech", code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Speech recognition is unavailable"]))
+            return
+        }
         let id = generation, token = UUID()
         chunkID = token
         currentPartial = ""
         let stream = SFSpeechAudioBufferRecognitionRequest()
         stream.shouldReportPartialResults = true
-        stream.requiresOnDeviceRecognition = service.supportsOnDeviceRecognition
+        // On this Mac first where it has a model; the retry uses Apple's server, and a last try
+        // comes back to this Mac if the server failed too (SpeechAttempts).
+        chunkOnDevice = attempts.onDevice(locale: service.locale.identifier,
+                                          supported: service.supportsOnDeviceRecognition, attempt: chunkAttempt)
+        stream.requiresOnDeviceRecognition = chunkOnDevice
         stream.contextualStrings = Array((Agent.allCases.map(\.name) + contextWords.filter { !$0.isEmpty }).prefix(100))
         stream.taskHint = .dictation
         if #available(macOS 13.0, *) { stream.addsPunctuation = true }
@@ -442,24 +476,76 @@ final class Dictation: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 35, execute: deadline)
     }
 
+    private func recognizeModern(_ chunk: SpeechSegments.Chunk) {
+        let id = generation, token = UUID()
+        chunkID = token
+        currentPartial = ""
+        let fallBack = { [weak self] in
+            guard let self, self.generation == id, self.chunkID == token else { return }
+            self.modernTask?.cancel(); self.modernTask = nil
+            self.finalDeadline?.cancel(); self.finalDeadline = nil
+            self.chunkID = nil
+            self.recognizeChunk()   // the older engine
+        }
+        modernTask = ModernSpeech.transcribe(chunk.pieces.map(\.buffer), locale: localeIdentifier,
+                                             contextWords: Agent.allCases.map(\.name) + contextWords) { [weak self] result in
+            guard let self, self.generation == id, self.chunkID == token else { return }
+            switch result {
+            case .success(let text) where !text.isEmpty:
+                self.modernTask = nil
+                self.currentPartial = text
+                self.completeChunk(error: nil)
+            default:
+                fallBack()
+            }
+        }
+        // Same limit as the older engine; past it, that engine gets the piece instead.
+        let deadline = DispatchWorkItem { fallBack() }
+        finalDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 35, execute: deadline)
+    }
+
     private func completeChunk(error: Error?) {
         guard let chunk = activeChunk else { return }
         // Invalidate this callback before cancelling or starting the next task.
         chunkID = nil
         finalDeadline?.cancel(); finalDeadline = nil
         task?.cancel(); task = nil; request = nil
+        modernTask?.cancel(); modernTask = nil
         let partial = currentPartial.trimmingCharacters(in: .whitespacesAndNewlines)
-        if error != nil && chunk.meaningful && chunkAttempt == 0 {
-            retryPartial = partial
-            chunkAttempt = 1
+        let failure = error.map { $0 as NSError }
+        if let failure {
+            let place = chunkOnDevice ? "on this Mac" : "on Apple's server"
+            log.notice("Speech try \(self.chunkAttempt + 1) failed \(place, privacy: .public): \(failure.domain, privacy: .public) \(failure.code) \(failure.localizedDescription, privacy: .public)")
+        }
+        let noSpeech = failure.map { SpeechAttempts.isNoSpeech(domain: $0.domain, code: $0.code) } ?? false
+        let dictationOff = failure.map { SpeechAttempts.isDictationOff(domain: $0.domain, code: $0.code) } ?? false
+        if let failure, !noSpeech, chunkFailure == nil {
+            chunkFailure = dictationOff ? SpeechAttempts.dictationOff : failure.localizedDescription
+        }
+        if chunk.meaningful, !dictationOff,
+           SpeechAttempts.shouldRetry(attempt: chunkAttempt, failed: error != nil, empty: partial.isEmpty,
+                                      firstTryOnDevice: chunkAttempt == 0 ? chunkOnDevice : firstTryOnDevice) {
+            if partial.count > retryPartial.count { retryPartial = partial }
+            if chunkAttempt == 0 {
+                firstTryOnDevice = chunkOnDevice
+                firstTryCounts = error != nil && !noSpeech
+            }
+            chunkAttempt += 1
             recognizeChunk()
             return
+        }
+        let locale = recognizer?.locale.identifier ?? localeIdentifier
+        if chunkAttempt == 1, !chunkOnDevice, error == nil, !partial.isEmpty,
+           attempts.retryRecognized(locale: locale, firstTryOnDevice: firstTryOnDevice, counts: firstTryCounts) {
+            log.notice("On-device speech failed for \(locale, privacy: .public) and Apple's server worked: using the server for it until Yapper quits")
         }
         let text = partial.isEmpty || (error != nil && retryPartial.count > partial.count) ? retryPartial : partial
         if !text.isEmpty {
             assembled = SegmentTranscript.merge(assembled, text, overlapping: chunk.overlap > 0)
         }
         if chunk.meaningful && (error != nil || text.isEmpty) { failedChunks += 1 }
+        if chunk.meaningful, text.isEmpty, let chunkFailure { speechError = chunkFailure }
         activeChunk = nil
         currentPartial = ""; retryPartial = ""
         if phase == .recording && !assembled.isEmpty { onState("recording", assembled) }
@@ -472,8 +558,10 @@ final class Dictation: NSObject {
         let id = generation
         let missing = failedChunks
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            if capture?.heardSpeech == true { fail("No speech was recognized. Try again.", pill: "Didn't catch that") }
-            else { endUnheard() }
+            if capture?.heardSpeech == true {
+                let message = SpeechAttempts.emptyResult(error: speechError)
+                fail(message.detail, pill: message.pill)
+            } else { endUnheard() }
             return
         }
         resetSession()
@@ -533,6 +621,7 @@ final class Dictation: NSObject {
         stopAudio()
         if phase == .recording { request?.endAudio() }
         task?.cancel()
+        modernTask?.cancel(); modernTask = nil
         request = nil
         task = nil
         recognizer = nil
@@ -544,6 +633,7 @@ final class Dictation: NSObject {
         currentPartial = ""
         retryPartial = ""
         failedChunks = 0
+        speechError = nil
         phase = .idle
         shortcuts.releaseEscape()
     }
@@ -562,7 +652,10 @@ final class Dictation: NSObject {
     /// A quick tap just ends; a longer silent hold says why nothing was typed.
     private func endUnheard() {
         let brief = (capture?.recordedSeconds ?? 0) < 0.6
-        log.notice("No speech heard; nothing typed")
+        // Speech counts from VoiceActivity.speechLevel (about -44 dBFS): the loudest level shows
+        // whether the microphone was simply too quiet.
+        let loudest = capture.map { 20 * log10(Double(max($0.loudestLevel, 0.000_001))) } ?? -120
+        log.notice("No speech heard (loudest \(loudest, format: .fixed(precision: 1)) dBFS); nothing typed")
         resetSession()
         target = nil
         if brief { recordingBar.show(.resting) } else { recordingBar.flash("Didn't catch that") }

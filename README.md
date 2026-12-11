@@ -40,13 +40,13 @@ For distribution outside the App Store, obtain a Developer ID Application certif
 | Layer | Implementation |
 |---|---|
 | Desktop | Swift, AppKit, NSHostingView, Carbon shortcut registration |
-| Audio | AVAudioEngine and Apple Speech; prefers on-device recognition when supported |
+| Audio | AVAudioEngine and Apple Speech: on macOS 26+ the on-device SpeechAnalyzer engine (works with macOS Dictation off), otherwise SFSpeechRecognizer, on-device first with a retry on Apple's server |
 | Delivery | Captures the focused Accessibility element and selection at release; native insertion or clipboard-preserving Command-V fallback, with Copy text recovery |
 | UI | SwiftUI views, SF Symbols, native AppKit NSTextView; no HTML or WebKit |
 | Formatting | Native Swift dictionary, snippet and style transformations; dashboard is not required for external dictation |
 | Storage | Versioned JSON profile, atomic writes, revision checks and local file locking |
 
-Data flow: microphone → Apple Speech → transcript formatting → history (if enabled) → insertion or copy recovery. No microphone recording is written to disk by Yapper. Apple Speech may use an online service for languages without on-device support.
+Data flow: microphone → Apple Speech → transcript formatting → history (if enabled) → insertion or copy recovery. No microphone recording is written to disk by Yapper. Apple Speech may use an online service for languages without on-device support, and to retry a piece the on-device model failed on.
 
 See `SYSTEM_WIDE_DICTATION.md` for the reference findings, architecture and cross-app acceptance tests. Settings → Key access supports live shortcut capture and keyboard testing, standalone left/right modifiers, and ordinary keyboard chords on connected keyboards.
 

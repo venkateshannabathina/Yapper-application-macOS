@@ -27,10 +27,13 @@ final class SpeechSegments {
     private var closed = false
     private var recorded = 0.0
     private var voiced = 0.0
+    private var loudest: Float = 0
     /// Whether anything louder than a quiet room was heard for long enough to be speech.
     var heardSpeech: Bool { lock.lock(); defer { lock.unlock() }; return voiced >= VoiceActivity.minimumSpeech }
     /// Everything recorded so far, in seconds.
     var recordedSeconds: Double { lock.lock(); defer { lock.unlock() }; return recorded }
+    /// The loudest piece's level (RMS, 0–1), for the log when no speech was heard.
+    var loudestLevel: Float { lock.lock(); defer { lock.unlock() }; return loudest }
     private let maxSeconds: Double
     private let minSeconds: Double
     private let overlapSeconds: Double
@@ -64,6 +67,7 @@ final class SpeechSegments {
         duration += piece.seconds
         recorded += piece.seconds
         if piece.rms >= VoiceActivity.speechLevel { voiced += piece.seconds }
+        loudest = max(loudest, piece.rms)
         quiet = piece.rms < 0.008 ? quiet + piece.seconds : 0
         let atPause = duration >= minSeconds && quiet >= 0.65
         let atLimit = duration >= maxSeconds

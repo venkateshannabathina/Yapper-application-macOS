@@ -53,7 +53,7 @@ don't keep copies.
 | Sign-in (OAuth + PKCE) | `Account.swift`, `AccountProtocol.swift`, `WEBSITE_LOGIN.md` |
 | Sign-in and permissions pages | `Onboarding.swift`, `PermissionDragHelper.swift` |
 | Settings | `SettingsWindow.swift` and the `*Page.swift` files, `Design.swift` |
-| Dictation | `Dictation.swift`, `SpeechSegments.swift`, `TextDelivery.swift`, `Shortcuts.swift` |
+| Dictation | `Dictation.swift`, `SpeechSegments.swift`, `SpeechAttempts.swift`, `TextDelivery.swift`, `Shortcuts.swift` |
 | Saved data | `ProfileStore.swift` (`~/Library/Application Support/Yapper/profile.json`) |
 | Updates | `Updates.swift`, `release.sh` |
 
