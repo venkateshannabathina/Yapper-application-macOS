@@ -40,7 +40,7 @@ For distribution outside the App Store, obtain a Developer ID Application certif
 | Layer | Implementation |
 |---|---|
 | Desktop | Swift, AppKit, NSHostingView, Carbon shortcut registration |
-| Audio | AVAudioEngine and Apple Speech; on-device recognition first when supported, with a retry on Apple's server when it fails |
+| Audio | AVAudioEngine and Apple Speech: on macOS 26+ the on-device SpeechAnalyzer engine (works with macOS Dictation off), otherwise SFSpeechRecognizer, on-device first with a retry on Apple's server |
 | Delivery | Captures the focused Accessibility element and selection at release; native insertion or clipboard-preserving Command-V fallback, with Copy text recovery |
 | UI | SwiftUI views, SF Symbols, native AppKit NSTextView; no HTML or WebKit |
 | Formatting | Native Swift dictionary, snippet and style transformations; dashboard is not required for external dictation |

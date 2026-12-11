@@ -82,6 +82,9 @@ final class Dictation: NSObject {
     private var firstTryCounts = false
     /// The first real failure among the current piece's tries: a later "no speech" doesn't hide it.
     private var chunkFailure: String?
+    /// Whether macOS 26's engine (ModernSpeech) already had its go at `activeChunk`.
+    private var chunkModernTried = false
+    private var modernTask: Task<Void, Never>?
     /// The recognizer's last failure in this recording: shown if no text came out of it.
     private var speechError: String?
     private var deliveryWarning = ""
@@ -322,8 +325,8 @@ final class Dictation: NSObject {
     }
 
     private func beginRecording(_ id: UUID) {
-        guard let service = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier)),
-              service.isAvailable else {
+        let service = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier))
+        guard service?.isAvailable == true || ModernSpeech.usable(locale: localeIdentifier) else {
             fail("Speech recognition is unavailable. Check the language and network, then try again.", pill: "Speech unavailable")
             return
         }
@@ -409,13 +412,26 @@ final class Dictation: NSObject {
         firstTryOnDevice = false
         firstTryCounts = false
         chunkFailure = nil
+        chunkModernTried = false
         currentPartial = ""
         retryPartial = ""
         recognizeChunk()
     }
 
     private func recognizeChunk() {
-        guard let chunk = activeChunk, let service = recognizer else { return }
+        guard let chunk = activeChunk else { return }
+        // macOS 26's engine first: it doesn't depend on macOS Dictation being on. Anything it
+        // can't do goes to SFSpeechRecognizer below, as before.
+        if !chunkModernTried, ModernSpeech.usable(locale: localeIdentifier) {
+            chunkModernTried = true
+            recognizeModern(chunk)
+            return
+        }
+        guard let service = recognizer else {
+            completeChunk(error: NSError(domain: "Yapper.Speech", code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Speech recognition is unavailable"]))
+            return
+        }
         let id = generation, token = UUID()
         chunkID = token
         currentPartial = ""
@@ -460,12 +476,42 @@ final class Dictation: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 35, execute: deadline)
     }
 
+    private func recognizeModern(_ chunk: SpeechSegments.Chunk) {
+        let id = generation, token = UUID()
+        chunkID = token
+        currentPartial = ""
+        let fallBack = { [weak self] in
+            guard let self, self.generation == id, self.chunkID == token else { return }
+            self.modernTask?.cancel(); self.modernTask = nil
+            self.finalDeadline?.cancel(); self.finalDeadline = nil
+            self.chunkID = nil
+            self.recognizeChunk()   // the older engine
+        }
+        modernTask = ModernSpeech.transcribe(chunk.pieces.map(\.buffer), locale: localeIdentifier,
+                                             contextWords: Agent.allCases.map(\.name) + contextWords) { [weak self] result in
+            guard let self, self.generation == id, self.chunkID == token else { return }
+            switch result {
+            case .success(let text) where !text.isEmpty:
+                self.modernTask = nil
+                self.currentPartial = text
+                self.completeChunk(error: nil)
+            default:
+                fallBack()
+            }
+        }
+        // Same limit as the older engine; past it, that engine gets the piece instead.
+        let deadline = DispatchWorkItem { fallBack() }
+        finalDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 35, execute: deadline)
+    }
+
     private func completeChunk(error: Error?) {
         guard let chunk = activeChunk else { return }
         // Invalidate this callback before cancelling or starting the next task.
         chunkID = nil
         finalDeadline?.cancel(); finalDeadline = nil
         task?.cancel(); task = nil; request = nil
+        modernTask?.cancel(); modernTask = nil
         let partial = currentPartial.trimmingCharacters(in: .whitespacesAndNewlines)
         let failure = error.map { $0 as NSError }
         if let failure {
@@ -575,6 +621,7 @@ final class Dictation: NSObject {
         stopAudio()
         if phase == .recording { request?.endAudio() }
         task?.cancel()
+        modernTask?.cancel(); modernTask = nil
         request = nil
         task = nil
         recognizer = nil
