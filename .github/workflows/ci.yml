@@ -20,7 +20,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4, pinned to its commit
 
       - name: Toolchain
         run: xcrun swiftc --version
@@ -35,6 +35,15 @@ jobs:
         env:
           YAPPER_ALLOW_ADHOC: "1"   # CI has no signing certificate
         run: ./build.sh
+
+      - name: Store survives a restart (two processes, isolated profile)
+        run: |
+          profile=$(mktemp -d)
+          YAPPER_DATA_DIR=$profile ./build/Yapper.app/Contents/MacOS/Yapper --check
+          YAPPER_DATA_DIR=$profile ./build/Yapper.app/Contents/MacOS/Yapper --check
+
+      - name: Release scripts parse
+        run: bash -n release.sh && sh -n build.sh && sh -n package-dmg.sh && sh -n tests/native-check.sh
 
       - name: Release code compiles (no development menu items)
         run: |

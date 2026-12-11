@@ -26,17 +26,23 @@ enum ReplyWatcher {
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         let began = Date()
         var last: [String] = [], stableSince = Date(), sawWork = false
+        // The page as first seen: an earlier copy of the same message and its old answer may be
+        // on it, and must not be read out as the new answer.
+        var baseline: ReplyMatch.Baseline?
         func poll() {
             guard NSRunningApplication(processIdentifier: pid) != nil else { finish(nil); return }
             let page = read(app)
             let answer = page.flatMap { reply(in: $0.lines, after: sent) } ?? []
+            let count = page.map { ReplyMatch.occurrences(in: $0.lines, of: sent) } ?? 0
+            if baseline == nil { baseline = .init(answer: answer, count: count) }
             let busy = page?.busy ?? false
             sawWork = sawWork || busy
             if answer != last { last = answer; stableSince = Date() }
             // Done when the app shows no Stop button and the answer has held still a few seconds
             // (longer if a Stop button was never seen, since text may pause between steps).
             let settle: TimeInterval = sawWork ? 1.5 : 4
-            if !answer.isEmpty, !busy, Date().timeIntervalSince(stableSince) >= settle { finish(answer.joined(separator: "\n")); return }
+            let fresh = baseline.map { ReplyMatch.isNew(answer, count: count, since: $0, sawWork: sawWork) } ?? false
+            if !answer.isEmpty, !busy, fresh, Date().timeIntervalSince(stableSince) >= settle { finish(answer.joined(separator: "\n")); return }
             if Date().timeIntervalSince(began) > timeLimit { finish(answer.isEmpty ? nil : answer.joined(separator: "\n")); return }
             queue.asyncAfter(deadline: .now() + pollEvery, execute: poll)
         }
@@ -83,30 +89,7 @@ enum ReplyWatcher {
     }
 
     /// The lines after the last appearance of the sent message: the newest answer.
-    static func reply(in lines: [String], after sent: String) -> [String]? {
-        let key = normalized(String(sent.prefix(60)))
-        guard key.count >= 3 else { return nil }
-        // The message may be split over several text runs: match on its opening words.
-        guard let index = lines.lastIndex(where: { normalized($0).hasPrefix(key) || (key.hasPrefix(normalized($0)) && normalized($0).count >= 12) })
-        else { return nil }
-        var answer = Array(lines[(index + 1)...])
-        // Stop where the user's next message starts (ChatGPT labels it "You said:").
-        if let next = answer.firstIndex(where: { $0.hasPrefix("You said:") }) { answer = Array(answer[..<next]) }
-        // A long message can continue over following runs; skip any that are part of it.
-        let whole = normalized(sent)
-        while let first = answer.first, whole.contains(normalized(first)) { answer.removeFirst() }
-        return answer.filter { !isChrome($0) }
-    }
-
-    /// Labels the apps put around messages: times, "ChatGPT said:", "Latest response".
-    private static func isChrome(_ line: String) -> Bool {
-        line.range(of: #"^(\d{1,2}:\d{2}( ?[AaPp]\.? ?[Mm]\.?)?|Just now|\d+ (seconds?|minutes?) ago|(You|ChatGPT|Claude) said:|Claude responded:.*|Latest response|Thought for .*|Edited|Copy|Retry|in progress|not done|done|running|pending|completed|Thinking|Working|Chat mode|Stopped)$"#,
-                   options: .regularExpression) != nil
-    }
-
-    private static func normalized(_ text: String) -> String {
-        text.lowercased().components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
-    }
+    static func reply(in lines: [String], after sent: String) -> [String]? { ReplyMatch.reply(in: lines, after: sent) }
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> AXUIElement? {
         var value: CFTypeRef?

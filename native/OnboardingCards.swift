@@ -97,6 +97,9 @@ extension OB {
         /// The quiet way past a card, bottom left, where Apple puts "Set Up Later".
         private var later: (title: String, action: () -> Void)? {
             switch m.step {
+            // Listening too: a Mac whose management blocks the mic or Speech Recognition would
+            // otherwise never get past this card (the main window's banner covers it later).
+            case .listening where !m.listeningDone: return ("Set up later", m.setUpLater)
             case .typing where !m.typingDone: return ("Set up later", m.setUpLater)
             case .holdToTalk, .handsFree: return ("Skip", m.next)
             default: return nil

@@ -1,8 +1,7 @@
 #!/bin/sh
+# Builds Yapper, then checks that its store survives a restart: two processes, one isolated,
+# throwaway profile. dev.sh picks the signing certificate, so this works on a fresh clone.
 set -eu
 cd "$(dirname "$0")/.."
-./build.sh
-test_profile=$(mktemp -d /tmp/yapper-native-check.XXXXXX)
-export YAPPER_DATA_DIR="$test_profile"
-./build/Yapper.app/Contents/MacOS/Yapper --check
-./build/Yapper.app/Contents/MacOS/Yapper --check
+./dev.sh build
+exec ./dev.sh check

@@ -29,7 +29,8 @@ extension OB {
         func back(from step: Step) -> Step? {
             step == first ? nil : Step(rawValue: step.rawValue - 1)
         }
-        /// "Set up later" on Allow typing: the first time it skips to the last card; revisiting, it closes setup.
+        /// "Set up later" on Allow listening or Allow typing: the first time it skips to the last
+        /// card; revisiting, it closes setup.
         func later(from step: Step) -> Step? { revisiting ? nil : .done }
     }
 }
