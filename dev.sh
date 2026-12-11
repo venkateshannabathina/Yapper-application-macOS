@@ -48,6 +48,7 @@ TESTS=(
     "native-format|native/TranscriptProcessor.swift"
     "onboarding-path-check|native/OnboardingPath.swift"
     "native-profile|native/ProfileStore.swift native/TranscriptProcessor.swift"
+    "reply-match-check|native/ReplyMatch.swift"
     "recording-bar|native/BarMotion.swift native/BarSurface.swift native/RecordingBar.swift native/AudioLevelMeter.swift native/IslandNotice.swift"
     "island-notice-check|native/IslandNotice.swift native/Island.swift native/BarMotion.swift native/AudioOutputs.swift native/LiveMode.swift"
     "session-file-check|native/SessionFile.swift native/AccountProtocol.swift native/DataFolder.swift"

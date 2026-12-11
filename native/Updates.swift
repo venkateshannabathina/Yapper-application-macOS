@@ -11,6 +11,8 @@ import Sparkle
     static let shared = Updates()
     #if canImport(Sparkle)
     private var controller: SPUStandardUpdaterController?
+    /// Sparkle keeps only a weak reference to its delegate.
+    private let channels = Channels()
     #endif
 
     func start() {
@@ -18,7 +20,7 @@ import Sparkle
         let info = Bundle.main.infoDictionary ?? [:]
         guard controller == nil, (info["SUFeedURL"] as? String)?.isEmpty == false,
               (info["SUPublicEDKey"] as? String)?.isEmpty == false else { return }
-        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: channels, userDriverDelegate: nil)
         #endif
     }
 
@@ -34,3 +36,16 @@ import Sparkle
         #endif
     }
 }
+
+#if canImport(Sparkle)
+/// Which appcast channels this copy takes updates from. Stable releases are on the default
+/// channel, which every copy sees; previews built by `./release.sh preview` are also on
+/// "preview", which only previews (Info.plist `YapperUpdateChannel`, set by build.sh) see.
+/// So a preview is never installed on a stable user's Mac.
+private final class Channels: NSObject, SPUUpdaterDelegate {
+    func allowedChannels(for updater: SPUUpdater) -> Set<String> {
+        let channel = Bundle.main.object(forInfoDictionaryKey: "YapperUpdateChannel") as? String
+        return channel.map { [$0] } ?? []
+    }
+}
+#endif

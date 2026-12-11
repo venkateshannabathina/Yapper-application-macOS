@@ -59,6 +59,9 @@ if [ "$release" = 1 ]; then
     # The published app's permanent ID (development builds stay studio.yapper.local) and the
     # appcast it checks for updates.
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $YAPPER_BUNDLE_ID" -c "Add :SUFeedURL string $YAPPER_FEED_URL" "$bundle/Info.plist"
+    # Previews also take updates from the feed's "preview" channel; stable builds never see it
+    # (Updates.swift, release.sh).
+    if [ "$preview" = 1 ]; then /usr/libexec/PlistBuddy -c "Add :YapperUpdateChannel string preview" "$bundle/Info.plist"; fi
 fi
 if [ -n "$sparkle_flags" ]; then mkdir -p "$bundle/Frameworks"; ditto "$sparkle" "$bundle/Frameworks/Sparkle.framework"; fi
 # The onboarding cards (Onboarding*.swift): the wordmark, the hand, the sky videos, the keyboard, the Claude mark.
