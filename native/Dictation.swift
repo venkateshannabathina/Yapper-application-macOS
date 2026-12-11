@@ -78,6 +78,10 @@ final class Dictation: NSObject {
     /// Whether the current try of `activeChunk` runs on this Mac, and whether its first try did.
     private var chunkOnDevice = false
     private var firstTryOnDevice = false
+    /// Whether the first try's failure says something about the Mac's model (not "no speech").
+    private var firstTryCounts = false
+    /// The first real failure among the current piece's tries: a later "no speech" doesn't hide it.
+    private var chunkFailure: String?
     /// The recognizer's last failure in this recording: shown if no text came out of it.
     private var speechError: String?
     private var deliveryWarning = ""
@@ -403,6 +407,8 @@ final class Dictation: NSObject {
         activeChunk = pendingChunks.removeFirst()
         chunkAttempt = 0
         firstTryOnDevice = false
+        firstTryCounts = false
+        chunkFailure = nil
         currentPartial = ""
         retryPartial = ""
         recognizeChunk()
@@ -415,7 +421,8 @@ final class Dictation: NSObject {
         currentPartial = ""
         let stream = SFSpeechAudioBufferRecognitionRequest()
         stream.shouldReportPartialResults = true
-        // On this Mac first where it has a model; the retry uses Apple's server (SpeechAttempts).
+        // On this Mac first where it has a model; the retry uses Apple's server, and a last try
+        // comes back to this Mac if the server failed too (SpeechAttempts).
         chunkOnDevice = attempts.onDevice(locale: service.locale.identifier,
                                           supported: service.supportsOnDeviceRecognition, attempt: chunkAttempt)
         stream.requiresOnDeviceRecognition = chunkOnDevice
@@ -465,16 +472,23 @@ final class Dictation: NSObject {
             let place = chunkOnDevice ? "on this Mac" : "on Apple's server"
             log.notice("Speech try \(self.chunkAttempt + 1) failed \(place, privacy: .public): \(failure.domain, privacy: .public) \(failure.code) \(failure.localizedDescription, privacy: .public)")
         }
-        if error != nil && chunk.meaningful && chunkAttempt == 0 {
-            retryPartial = partial
-            firstTryOnDevice = chunkOnDevice
-            chunkAttempt = 1
+        let noSpeech = failure.map { SpeechAttempts.isNoSpeech(domain: $0.domain, code: $0.code) } ?? false
+        if let failure, !noSpeech, chunkFailure == nil { chunkFailure = failure.localizedDescription }
+        if chunk.meaningful,
+           SpeechAttempts.shouldRetry(attempt: chunkAttempt, failed: error != nil, empty: partial.isEmpty,
+                                      firstTryOnDevice: chunkAttempt == 0 ? chunkOnDevice : firstTryOnDevice) {
+            if partial.count > retryPartial.count { retryPartial = partial }
+            if chunkAttempt == 0 {
+                firstTryOnDevice = chunkOnDevice
+                firstTryCounts = error != nil && !noSpeech
+            }
+            chunkAttempt += 1
             recognizeChunk()
             return
         }
         let locale = recognizer?.locale.identifier ?? localeIdentifier
-        if chunkAttempt == 1, error == nil, !partial.isEmpty,
-           attempts.retryRecognized(locale: locale, firstTryOnDevice: firstTryOnDevice) {
+        if chunkAttempt == 1, !chunkOnDevice, error == nil, !partial.isEmpty,
+           attempts.retryRecognized(locale: locale, firstTryOnDevice: firstTryOnDevice, counts: firstTryCounts) {
             log.notice("On-device speech failed for \(locale, privacy: .public) and Apple's server worked: using the server for it until Yapper quits")
         }
         let text = partial.isEmpty || (error != nil && retryPartial.count > partial.count) ? retryPartial : partial
@@ -482,10 +496,7 @@ final class Dictation: NSObject {
             assembled = SegmentTranscript.merge(assembled, text, overlapping: chunk.overlap > 0)
         }
         if chunk.meaningful && (error != nil || text.isEmpty) { failedChunks += 1 }
-        if let failure, chunk.meaningful, text.isEmpty,
-           !SpeechAttempts.isNoSpeech(domain: failure.domain, code: failure.code) {
-            speechError = failure.localizedDescription
-        }
+        if chunk.meaningful, text.isEmpty, let chunkFailure { speechError = chunkFailure }
         activeChunk = nil
         currentPartial = ""; retryPartial = ""
         if phase == .recording && !assembled.isEmpty { onState("recording", assembled) }
