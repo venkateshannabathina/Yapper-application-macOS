@@ -63,7 +63,7 @@ struct VoicePage: View {
                         .labelsHidden().toggleStyle(.switch)
                 }
                 SettingsRow(title: "Start and stop sounds",
-                            hint: "Chimes in your earphones when Live starts and stops listening: your cue when you're not looking at the screen.") {
+                            hint: "A soft tick when Yapper starts listening and another when it stops: your cue when you're not looking at the screen.") {
                     Toggle("Start and stop sounds", isOn: $settings.sounds)
                         .labelsHidden().toggleStyle(.switch)
                 }

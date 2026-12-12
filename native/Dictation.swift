@@ -28,8 +28,9 @@ final class Dictation: NSObject {
     var liveSends = true
     /// Press ⌘ Return instead of Return.
     var liveCommandReturn = false
-    /// Chimes when a Live recording starts and stops listening.
+    /// The start and stop ticks (Settings → Start and stop sounds), in every mode.
     var chimes = true
+    private let cues = CuePlayer()
     /// Hands-free stops itself after this much quiet once you've spoken (0: never).
     var handsFreeSilence: TimeInterval = 0
     /// Live is on: earbud taps and the wired earphone button dictate. Off at every launch.
@@ -291,8 +292,8 @@ final class Dictation: NSObject {
         phase = .requesting
         target = TextDelivery.capture()
         reserveEscape()
-        // Your cue that Live is listening when you're not looking at the screen.
-        if mode == .live && chimes { chime("Tink") }
+        // Your cue that Yapper is listening, even when you're not looking at the screen.
+        if chimes { cues.play(.start) }
         recordingBar.show(.starting(handsFree: source != .hold))
         onState("requesting", "Checking microphone and speech access…")
         switch SFSpeechRecognizer.authorizationStatus() {
@@ -581,7 +582,7 @@ final class Dictation: NSObject {
         if phase == .requesting { cancel(); return }
         guard phase == .recording else { return }
         silenceWatch?.invalidate(); silenceWatch = nil
-        if mode == .live && chimes { chime("Pop") }
+        if chimes { cues.play(.stop) }
         phase = .processing
         target = TextDelivery.atRelease(target)
         stopAudio()

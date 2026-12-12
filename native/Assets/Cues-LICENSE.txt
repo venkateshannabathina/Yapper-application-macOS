@@ -1,0 +1,7 @@
+CueStart.wav and CueStop.wav: "Toggle On" and "Toggle Off" from SND01 "sine"
+by Yasuhiro Tsuchiya, from SND (https://snd.dev/), Dentsu Inc.
+
+Free for personal, business, commercial and non-commercial use under the SND
+Terms of Use. Copyright stays with the sound designer and Dentsu Inc. The terms
+forbid redistributing or selling the sounds on their own, unprocessed, and using
+them as a sound logo or trademark. Do not ship these files outside Yapper.
