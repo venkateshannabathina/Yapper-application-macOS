@@ -50,12 +50,13 @@ struct AboutPage: View {
     }
 }
 
-/// One box, a mic to dictate into it, Cancel and Send. Send goes straight to the Yapper team
-/// when the build has a form key, otherwise it opens a ready email.
+/// Bug or Idea, one box with a mic to dictate into it, Cancel and Send. Send goes straight to
+/// the Yapper team when the build has a feedback database, otherwise it opens a ready email.
 private struct FeedbackSheet: View {
     @EnvironmentObject private var model: FlowModel
     @Environment(\.dismiss) private var dismiss
     @StateObject private var mic = OB.MicListener()
+    @State private var kind = FeedbackReport.Kind.bug
     @State private var message = ""
     @State private var before = ""
     @State private var attachLog = true
@@ -68,6 +69,11 @@ private struct FeedbackSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Send feedback").font(Type.ui(19, .semibold)).foregroundStyle(Ink.text)
+            Picker("Kind", selection: $kind) {
+                Text("Bug").tag(FeedbackReport.Kind.bug)
+                Text("Idea").tag(FeedbackReport.Kind.idea)
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 180)
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $message)
                     .font(Type.ui(14))
@@ -76,7 +82,7 @@ private struct FeedbackSheet: View {
                     .disabled(listening || sending)
                     .accessibilityLabel("Your feedback")
                 if message.isEmpty && !listening {
-                    Text("What happened, or what would make Yapper better?")
+                    Text(kind == .bug ? "What happened, and what did you expect?" : "What would make Yapper better?")
                         .font(Type.ui(14)).foregroundStyle(Ink.muted)
                         .padding(.leading, 5).allowsHitTesting(false)
                 }
@@ -146,7 +152,7 @@ private struct FeedbackSheet: View {
     }
 
     private func send() {
-        let report = FeedbackSender.report(kind: .other, message: message)
+        let report = FeedbackSender.report(kind: kind, message: message)
         sending = true; problem = ""
         FeedbackSender.send(report, attachLog: attachLog) { issue in
             sending = false
@@ -155,8 +161,8 @@ private struct FeedbackSheet: View {
     }
 }
 
-/// Delivers feedback: straight to the Yapper team through the form service (Info.plist
-/// `YapperFeedbackKey`), or, without a key, as an email in Mail with the log attached (a
+/// Delivers feedback: into the Yapper team's Supabase table (Info.plist `YapperSupabaseURL`
+/// and `YapperSupabaseKey`, see supabase/feedback.sql), or, without one, as an email in Mail with the log attached (a
 /// mailto: link, log shown in Finder, when Mail isn't set up).
 @MainActor enum FeedbackSender {
     static var version: String {
@@ -175,22 +181,17 @@ private struct FeedbackSheet: View {
                               machine: String(cString: model))
     }
 
-    /// Sends to the form service when the build has a key, else opens an email. `done` gets
-    /// nil on success, or what went wrong, for the sheet.
+    /// Saves the feedback in the Yapper team's Supabase table when the build has one, else
+    /// opens an email. `done` gets nil on success, or what went wrong, for the sheet.
     static func send(_ report: FeedbackReport, attachLog: Bool, done: @escaping @MainActor (String?) -> Void) {
-        let key = FeedbackReport.formKey(Bundle.main.infoDictionary ?? [:])
-        guard !key.isEmpty else { var copy = report; done(openEmail(&copy, attachLog: attachLog)); return }
+        guard let place = FeedbackReport.Destination(Bundle.main.infoDictionary ?? [:]) else {
+            var copy = report; done(openEmail(&copy, attachLog: attachLog)); return
+        }
         let log = attachLog ? writeLog().flatMap { try? String(contentsOf: $0, encoding: .utf8) } : nil
-        var request = URLRequest(url: URL(string: "https://api.web3forms.com/submit")!, timeoutInterval: 20)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: report.formFields(accessKey: key, log: log))
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        URLSession.shared.dataTask(with: place.request(report.row(log: log))) { data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let reply = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            let ok = error == nil && status == 200 && (reply?["success"] as? Bool ?? true)
-            let detail = error?.localizedDescription ?? (reply?["message"] as? String ?? "")
+            let ok = error == nil && (200..<300).contains(status)
+            let detail = error?.localizedDescription ?? data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             if !ok { feedbackLog.error("Feedback not sent: HTTP \(status) \(detail, privacy: .public)") }
             let issue: String? = ok ? nil : (error != nil ? "Couldn't reach the internet. Check your connection and try again."
                                                           : "Feedback couldn't be sent right now. Try again in a minute.")

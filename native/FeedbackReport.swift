@@ -5,10 +5,18 @@ import Foundation
 /// (tests/feedback-check.swift); Settings → About sends it (FeedbackSender in AboutPage.swift).
 struct FeedbackReport: Equatable {
     enum Kind: String, CaseIterable, Identifiable {
-        case bug = "Something's glitching"
+        case bug = "Bug"
         case idea = "Idea"
         case other = "Other"
         var id: Self { self }
+        /// The `kind` column's value.
+        var column: String {
+            switch self {
+            case .bug: "bug"
+            case .idea: "idea"
+            case .other: "other"
+            }
+        }
         var tag: String {
             switch self {
             case .bug: "Bug"
@@ -58,21 +66,37 @@ struct FeedbackReport: Equatable {
         return parts.url
     }
 
-    /// The JSON sent to the feedback form service (Web3Forms: it emails the message to the
-    /// inbox its access key belongs to, so no address is written into the app). The log goes
-    /// in the message, after the details, cut to its last `logLimit` characters.
-    func formFields(accessKey: String, log: String?, logLimit: Int = 20_000) -> [String: String] {
-        var text = body
-        if let log, !log.isEmpty {
-            let tail = log.count > logLimit ? "…" + String(log.suffix(logLimit)) : log
-            text += "\n\nRecent log:\n" + tail
-        }
-        return ["access_key": accessKey, "subject": subject, "from_name": "Yapper \(appVersion)", "message": text]
+    /// One row for the Supabase `feedback` table (supabase/feedback.sql). The log is cut to its
+    /// last `logLimit` characters to stay under the table's limit.
+    func row(log: String?, logLimit: Int = 50_000) -> [String: String] {
+        var row = ["kind": kind.column, "message": String(message.trimmingCharacters(in: .whitespacesAndNewlines).prefix(5000)),
+                   "app_version": appVersion, "build": build, "os_version": system, "machine": machine]
+        if let log, !log.isEmpty { row["log"] = log.count > logLimit ? "…" + String(log.suffix(logLimit)) : log }
+        return row
     }
 
-    /// Info.plist `YapperFeedbackKey`: the form service's access key. Empty: Send opens Mail.
-    static func formKey(_ info: [String: Any]) -> String {
-        (info["YapperFeedbackKey"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+    /// Where feedback goes: Info.plist `YapperSupabaseURL` and `YapperSupabaseKey` (the
+    /// project's public anon key, which can only add feedback). Nil: Send opens an email.
+    struct Destination: Equatable {
+        let endpoint: URL
+        let key: String
+        init?(_ info: [String: Any]) {
+            let base = (info["YapperSupabaseURL"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            let key = (info["YapperSupabaseKey"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            guard !key.isEmpty, let url = URL(string: base), url.scheme == "https", url.host != nil else { return nil }
+            self.endpoint = url.appendingPathComponent("rest/v1/feedback")
+            self.key = key
+        }
+        func request(_ row: [String: String]) -> URLRequest {
+            var request = URLRequest(url: endpoint, timeoutInterval: 20)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(key, forHTTPHeaderField: "apikey")
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            request.setValue("return=minimal", forHTTPHeaderField: "Prefer")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys])
+            return request
+        }
     }
 
     /// The feedback address from Info.plist (`YapperFeedbackEmail`); empty means the person

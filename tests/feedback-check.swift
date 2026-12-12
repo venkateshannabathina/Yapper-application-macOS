@@ -22,11 +22,19 @@ import Foundation
         assert(link.contains("1%2B1") && link.contains("%26") && !link.contains("Log attached"))
         assert(FeedbackReport.recipient(["YapperFeedbackEmail": " help@example.com "]) == "help@example.com")
         assert(FeedbackReport.recipient([:]) == "")
-        let fields = tricky.formFields(accessKey: "KEY", log: String(repeating: "x", count: 30), logLimit: 10)
-        assert(fields["access_key"] == "KEY" && fields["subject"] == tricky.subject && fields["from_name"] == "Yapper 0.9")
-        assert(fields["message"]!.hasPrefix(tricky.body) && fields["message"]!.hasSuffix("Recent log:\n…" + String(repeating: "x", count: 10)))
-        assert(tricky.formFields(accessKey: "KEY", log: nil)["message"] == tricky.body)
-        assert(FeedbackReport.formKey(["YapperFeedbackKey": " abc "]) == "abc" && FeedbackReport.formKey([:]) == "")
-        print("PASS feedback: subject, body, log note, mailto encoding, recipient, form fields")
+        let row = tricky.row(log: String(repeating: "x", count: 30), logLimit: 10)
+        assert(row["kind"] == "other" && row["message"] == "1+1 & more?" && row["app_version"] == "0.9" && row["build"] == "13")
+        assert(row["log"] == "…" + String(repeating: "x", count: 10))
+        assert(tricky.row(log: nil)["log"] == nil && report.row(log: "")["kind"] == "bug")
+        assert(FeedbackReport.Destination([:]) == nil)
+        assert(FeedbackReport.Destination(["YapperSupabaseURL": "http://x.supabase.co", "YapperSupabaseKey": "k"]) == nil)
+        let place = FeedbackReport.Destination(["YapperSupabaseURL": "https://abc.supabase.co", "YapperSupabaseKey": " anon "])!
+        let request = place.request(row)
+        assert(request.url?.absoluteString == "https://abc.supabase.co/rest/v1/feedback" && request.httpMethod == "POST")
+        assert(request.value(forHTTPHeaderField: "apikey") == "anon" && request.value(forHTTPHeaderField: "Authorization") == "Bearer anon")
+        assert(request.value(forHTTPHeaderField: "Prefer") == "return=minimal")
+        let sent = try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: String]
+        assert(sent == row)
+        print("PASS feedback: subject, body, log note, mailto encoding, recipient, Supabase row and request")
     }
 }

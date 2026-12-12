@@ -43,7 +43,9 @@
 	<true/>
 	<key>YapperFeedbackEmail</key>
 	<string></string>
-	<key>YapperFeedbackKey</key>
+	<key>YapperSupabaseURL</key>
+	<string></string>
+	<key>YapperSupabaseKey</key>
 	<string></string>
 	<key>SUPublicEDKey</key>
 	<string>1rq0o2fSn3srng6XYOnfq/VIxIel0lcHMK1ikqTa+0M=</string>
