@@ -12,12 +12,17 @@ enum Cue: String, CaseIterable {
 
 /// Plays the cues, loaded once so the first tick isn't late.
 final class CuePlayer {
+    /// How loud a cue plays (0 to 1): a soft tick under whatever you're listening to, not an alert.
+    static let volume: Float = 0.25
+
     private var sounds: [Cue: NSSound] = [:]
 
     init() {
         for cue in Cue.allCases {
             if let url = Bundle.main.url(forResource: cue.resource.name, withExtension: cue.resource.ext) {
-                sounds[cue] = NSSound(contentsOf: url, byReference: true)
+                let sound = NSSound(contentsOf: url, byReference: true)
+                sound?.volume = Self.volume
+                sounds[cue] = sound
             }
         }
     }
