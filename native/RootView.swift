@@ -191,7 +191,8 @@ private struct ToolbarControls: View {
             .keyboardShortcut("s", modifiers: [.control, .command])
             .help(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
             .accessibilityLabel(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
-            .position(M.sidebarToggleCenter)
+            // Open: at the sidebar's right end. Closed: beside the traffic lights.
+            .position(x: store.sidebarVisible ? SidebarView.expandedWidth - 22 : M.sidebarToggleCenter.x, y: M.sidebarToggleCenter.y)
 
         }
         .frame(height: M.toolbarHeight)

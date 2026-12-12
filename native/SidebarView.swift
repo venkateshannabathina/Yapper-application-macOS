@@ -4,7 +4,7 @@ import SwiftUI
 /// The toolbar's sidebar button hides it completely and brings it back.
 struct SidebarView: View {
     @Environment(Store.self) private var store
-    static let expandedWidth: CGFloat = 130
+    static let expandedWidth: CGFloat = 216
     private let expanded = true
 
     var body: some View {
