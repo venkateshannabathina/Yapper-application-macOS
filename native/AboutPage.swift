@@ -12,9 +12,14 @@ struct AboutPage: View {
         SettingsPage(title: "About") {
             SettingsCard(label: "Updates") {
                 SettingsRow(title: "Yapper \(FeedbackSender.version)", hint: updateHint) {
-                    Button("Check for Updates") { updates.checkNow() }
-                        .buttonStyle(SoftButtonStyle())
-                        .disabled(!updates.available || !updates.canCheck)
+                    if case .ready = updates.pending {
+                        Button("Restart to Update") { updates.update() }
+                            .buttonStyle(SoftButtonStyle())
+                    } else {
+                        Button("Check for Updates") { updates.checkNow() }
+                            .buttonStyle(SoftButtonStyle())
+                            .disabled(!updates.available || !updates.canCheck)
+                    }
                 }
                 if updates.available {
                     SettingsRow(title: "Install updates automatically",
@@ -44,9 +49,15 @@ struct AboutPage: View {
             return "Updates aren't set up in this build."
             #endif
         }
-        guard let last = updates.lastChecked else { return "Yapper checks for updates once a day." }
+        switch updates.pending {
+        case .ready(let version): return "Yapper \(version) is downloaded. Restart to install it, or it installs the next time Yapper quits."
+        case .available(let version): return "Yapper \(version) is available."
+        case .downloading(let version): return "Downloading Yapper \(version) in the background."
+        case nil: break
+        }
+        guard let last = updates.lastChecked else { return "Yapper checks for updates every few hours." }
         let when = last.formatted(.relative(presentation: .named))
-        return "Checks once a day. Last checked \(when)."
+        return "Checks every few hours. Last checked \(when)."
     }
 }
 

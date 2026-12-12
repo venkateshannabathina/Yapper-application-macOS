@@ -39,6 +39,8 @@
 	<string>Transcribe your dictation using Apple Speech. Some languages require Apple’s online service.</string>
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>14400</integer>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>YapperFeedbackEmail</key>

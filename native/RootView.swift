@@ -63,9 +63,12 @@ struct RootView: View {
         .overlay(alignment: .top) {
             if !store.showingSettings && !model.permissionsReady {
                 PermissionBanner().padding(.top, 58).transition(.opacity)
+            } else if !store.showingSettings, let pending = Updates.shared.pending {
+                UpdateBanner(pending: pending).padding(.top, 58).transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.permissionsReady)
+        .animation(.easeOut(duration: 0.2), value: Updates.shared.pending)
         .frame(minWidth: 700, minHeight: 420)
     }
 
@@ -124,6 +127,45 @@ private struct PermissionBanner: View {
         let effect = ["Microphone": "Yapper can't hear you", "Speech Recognition": "Yapper can't transcribe",
                       "Accessibility": "Yapper can't type for you", "Input Monitoring": "your shortcut won't work"][name] ?? "dictation won't fully work"
         return "\(name) is off, so \(effect)."
+    }
+}
+
+/// A newer Yapper: ready to install with a restart, or (automatic install off) on the website.
+private struct UpdateBanner: View {
+    let pending: Updates.Pending
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Color(red: 0.45, green: 0.75, blue: 1))
+            Text(Self.message(pending))
+                .font(Fonts.chip)
+                .foregroundStyle(Palette.answerText)
+            if case .downloading = pending {} else {
+                Button(Self.action(pending)) { Updates.shared.update() }
+                    .buttonStyle(SoftButtonStyle())
+            }
+        }
+        .padding(.leading, 14).padding(.trailing, Self.hasButton(pending) ? 5 : 14).padding(.vertical, 5)
+        .background(Capsule().fill(Palette.chip))
+        .accessibilityElement(children: .contain)
+    }
+
+    static func message(_ pending: Updates.Pending) -> String {
+        switch pending {
+        case .ready(let version): "Yapper \(version) is ready to install."
+        case .available(let version): "Yapper \(version) is available."
+        case .downloading(let version): "Downloading Yapper \(version)…"
+        }
+    }
+    static func hasButton(_ pending: Updates.Pending) -> Bool {
+        if case .downloading = pending { return false }
+        return true
+    }
+    static func action(_ pending: Updates.Pending) -> String {
+        if case .ready = pending { return "Restart to Update" }
+        return "Update"
     }
 }
 
