@@ -815,9 +815,11 @@ final class Dictation: NSObject {
         let label = NSTextField(labelWithString: holder.map { "Blocked by \($0) · copied" } ?? "Could not insert at cursor")
         label.toolTip = holder.map { "A password field in \($0) has the keyboard, so macOS stops other apps from typing. Your text is copied: click out of the password field (or quit and reopen \($0)), then press ⌘V." }
             ?? "Select a text field, then press Control–Command–V to paste your last transcript."
-        label.lineBreakMode = .byTruncatingTail
-        label.font = .systemFont(ofSize: 13, weight: .medium); label.textColor = .white
-        label.frame = NSRect(x: 14, y: 17, width: 191, height: 20)
+        label.lineBreakMode = .byWordWrapping
+        label.font = .systemFont(ofSize: holder == nil ? 13 : 12, weight: .medium); label.textColor = .white
+        // A long app name wraps onto a second line rather than hiding "copied".
+        label.maximumNumberOfLines = 2
+        label.frame = holder == nil ? NSRect(x: 14, y: 17, width: 191, height: 20) : NSRect(x: 14, y: 9, width: 191, height: 36)
         card.addSubview(label)
         let copy = RecordingButton(frame: NSRect(x: 207, y: 10, width: 82, height: 34))
         copy.title = "Copy text"; copy.bezelStyle = .rounded; copy.target = self; copy.action = #selector(copyRecovery)
