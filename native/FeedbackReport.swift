@@ -92,7 +92,9 @@ struct FeedbackReport: Equatable {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue(key, forHTTPHeaderField: "apikey")
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            // A legacy anon key is a JWT and goes in both headers; a newer publishable key
+            // (sb_publishable_…) only in apikey.
+            if key.hasPrefix("eyJ") { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
             request.setValue("return=minimal", forHTTPHeaderField: "Prefer")
             request.httpBody = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys])
             return request

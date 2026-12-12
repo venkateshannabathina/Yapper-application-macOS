@@ -28,10 +28,12 @@ import Foundation
         assert(tricky.row(log: nil)["log"] == nil && report.row(log: "")["kind"] == "bug")
         assert(FeedbackReport.Destination([:]) == nil)
         assert(FeedbackReport.Destination(["YapperSupabaseURL": "http://x.supabase.co", "YapperSupabaseKey": "k"]) == nil)
-        let place = FeedbackReport.Destination(["YapperSupabaseURL": "https://abc.supabase.co", "YapperSupabaseKey": " anon "])!
+        let place = FeedbackReport.Destination(["YapperSupabaseURL": "https://abc.supabase.co", "YapperSupabaseKey": " eyJanon "])!
         let request = place.request(row)
         assert(request.url?.absoluteString == "https://abc.supabase.co/rest/v1/feedback" && request.httpMethod == "POST")
-        assert(request.value(forHTTPHeaderField: "apikey") == "anon" && request.value(forHTTPHeaderField: "Authorization") == "Bearer anon")
+        assert(request.value(forHTTPHeaderField: "apikey") == "eyJanon" && request.value(forHTTPHeaderField: "Authorization") == "Bearer eyJanon")
+        let publishable = FeedbackReport.Destination(["YapperSupabaseURL": "https://abc.supabase.co", "YapperSupabaseKey": "sb_publishable_x"])!.request(row)
+        assert(publishable.value(forHTTPHeaderField: "apikey") == "sb_publishable_x" && publishable.value(forHTTPHeaderField: "Authorization") == nil)
         assert(request.value(forHTTPHeaderField: "Prefer") == "return=minimal")
         let sent = try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: String]
         assert(sent == row)

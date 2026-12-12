@@ -10,9 +10,10 @@ mightystar.org/dashboard/ (mighty_star_web) shows them to the developer only.
 3. Authentication → Users → Add user → Create new user: the same email and a password.
    That's your dashboard sign-in. Then Authentication → Sign In / Providers: turn off
    "Allow new users to sign up", so nobody else can make an account.
-4. Project Settings → API (Data API): copy the **Project URL** and the **anon public** key.
-   Both are safe to ship: the anon key can only add feedback.
+4. Project Settings → API Keys: copy the **publishable** key (`sb_publishable_…`), or the
+   legacy **anon public** key; and from Project Settings → Data API, the **Project URL**.
+   Both are safe to ship: that key can only add feedback.
 5. Put them in `native/Info.plist` (`YapperSupabaseURL`, `YapperSupabaseKey`) and in
    mighty_star_web `dashboard/index.html` (`SUPABASE_URL`, `SUPABASE_ANON_KEY`).
 
-Never put the `service_role` key in the app or the website.
+Never put the secret or `service_role` key in the app or the website.
