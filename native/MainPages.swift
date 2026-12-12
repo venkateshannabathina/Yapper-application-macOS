@@ -22,24 +22,6 @@ struct LivePage: View {
     }
 }
 
-/// Insights: a few numbers worked out from your dictations, on this Mac only.
-struct InsightsPage: View {
-    @EnvironmentObject private var model: FlowModel
-
-    var body: some View {
-        let stats = DictationStats(model.history.map { ($0.date, $0.text) })
-        MainPageScroll {
-            PageTitle(title: "Insights", intro: "Worked out from your dictations on this Mac.")
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
-                StatCard(value: stats.totalWords.formatted(), label: "Words dictated")
-                StatCard(value: stats.weekWords.formatted(), label: "Words in the last 7 days")
-                StatCard(value: stats.dictations.formatted(), label: "Dictations")
-                StatCard(value: stats.streak == 1 ? "1 day" : "\(stats.streak) days", label: "Streak")
-            }
-        }
-    }
-}
-
 private struct PageTitle: View {
     let title: String
     let intro: String
@@ -67,19 +49,6 @@ private struct MainRow<Control: View>: View {
     }
 }
 
-private struct StatCard: View {
-    let value: String
-    let label: String
-    var body: some View {
-        MainCard {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(value).font(.system(size: 28, weight: .bold)).foregroundStyle(Palette.rowTitle)
-                Text(label).font(.system(size: 13)).foregroundStyle(Palette.secondary)
-            }
-            .padding(20)
-        }
-    }
-}
 
 /// A page's scrolling column: left-aligned, capped width, clear of the toolbar band.
 struct MainPageScroll<Content: View>: View {

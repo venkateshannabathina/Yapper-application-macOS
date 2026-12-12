@@ -55,7 +55,71 @@ struct ConversationView: View {
             }
             .scrollIndicators(.automatic)
             .toolbarTopEdge()
+            .overlay(alignment: .top) { StatBar(stats: DictationStats(model.history.map { ($0.date, $0.text) })) }
         }
+    }
+}
+
+/// The counters in the toolbar band: words and dictations on the left, the streak on the right.
+/// Worked out from your dictations on this Mac; they roll up to each new total.
+private struct StatBar: View {
+    let stats: DictationStats
+    @Environment(Store.self) private var store
+    var body: some View {
+        HStack(spacing: 8) {
+            StatPill(value: stats.totalWords, label: stats.totalWords == 1 ? "word" : "words", symbol: "text.bubble.fill",
+                     colors: [Palette.hex(0x8B5CF6), Palette.hex(0x3B82F6)])
+            StatPill(value: stats.dictations, label: stats.dictations == 1 ? "dictation" : "dictations", symbol: "waveform",
+                     colors: [Palette.hex(0x14B8A6), Palette.hex(0x22C55E)])
+            Spacer(minLength: 8)
+            StatPill(value: stats.streak, label: stats.streak == 1 ? "day streak" : "day streak", symbol: "flame.fill",
+                     colors: [Palette.hex(0xF97316), Palette.hex(0xEC4899)])
+        }
+        .padding(.horizontal, 16)
+        // With the sidebar closed, clear of the traffic lights and the sidebar button.
+        .padding(.leading, store.sidebarVisible ? 0 : M.sidebarToggleCenter.x + M.glassButtonDiameter / 2 - 4)
+        .frame(height: M.toolbarHeight)
+    }
+}
+
+/// A glossy gradient capsule: an icon, a number that rolls up to its value, and a label.
+private struct StatPill: View {
+    let value: Int
+    let label: String
+    let symbol: String
+    let colors: [Color]
+    @State private var shown = 0
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .bold))
+            Text(shown.formatted())
+                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .contentTransition(.numericText(value: Double(shown)))
+            Text(label)
+                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                .opacity(0.85)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background {
+            Capsule().fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            // The shine: a soft highlight across the top half.
+            Capsule().fill(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0)], startPoint: .top, endPoint: .center))
+        }
+        .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 1))
+        .shadow(color: (colors.last ?? .clear).opacity(0.45), radius: 8, y: 2)
+        .onAppear { roll(to: value) }
+        .onChange(of: value) { _, new in roll(to: new) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(value) \(label)")
+    }
+
+    private func roll(to target: Int) {
+        withAnimation(.spring(response: 0.9, dampingFraction: 0.85)) { shown = target }
     }
 }
 

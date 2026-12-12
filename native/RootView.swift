@@ -88,7 +88,6 @@ struct RootView: View {
             Group {
                 switch store.page {
                 case .home: ConversationView()
-                case .insights: InsightsPage()
                 case .live: LivePage()
                 }
             }
