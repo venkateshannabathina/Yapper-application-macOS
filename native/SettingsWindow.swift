@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case modes, voice, agents, privacy, account
+    case modes, voice, agents, privacy, account, about
     var id: Self { self }
     var title: String {
         switch self {
@@ -10,6 +10,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .agents: "Agents"
         case .privacy: "Privacy"
         case .account: "Account"
+        case .about: "About"
         }
     }
     var symbol: String {
@@ -19,6 +20,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .agents: "sparkles"
         case .privacy: "lock.fill"
         case .account: "person.crop.circle"
+        case .about: "info.circle"
         }
     }
 }
@@ -47,6 +49,7 @@ struct SettingsWindow: View {
                 case .agents: AgentsPage()
                 case .privacy: PrivacyPage()
                 case .account: AccountPage()
+                case .about: AboutPage()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -43,7 +43,7 @@ final class Dictation: NSObject {
     private var earphoneWatch: Timer?
     private var earphonesMissing = 0
     private var doublePress = DoublePress()
-    /// Fn taps: double-tap the hold shortcut for Hands-free.
+    /// Fn: hold to talk, double-tap for Hands-free (see HoldTaps).
     private var holdTaps = HoldTaps()
     /// The earphones Live turned on with, to name them if they disconnect.
     private var liveDevice: AudioOutput?
@@ -119,6 +119,8 @@ final class Dictation: NSObject {
         router.onToggle={ [weak self] in self?.handsFreeShortcut() }
         router.onCancel={ [weak self] in self?.cancel() }
         router.onRecover={ [weak self] in self?.pasteLastTranscript() }
+        router.onChord={ [weak self] in self?.holdTaps.chorded() }
+        router.onLiveDoublePress={ [weak self] in self?.toggleLive() }
         return router
     }()
 
@@ -131,6 +133,7 @@ final class Dictation: NSObject {
     func start() { begin(.button) }
     func installShortcuts(_ config:ShortcutConfiguration,allowPartial:Bool=false)->String? {
         let status=shortcuts.configure(config,allowPartial:allowPartial)
+        GlobeKey.apply(fnInUse:(config.hold+config.handsFree).contains{$0.isFn})
         if status==nil || allowPartial {
             recordingBar.setShortcutLabel((config.hold.first ?? config.handsFree.first)?.display ?? "")
         }
@@ -184,16 +187,24 @@ final class Dictation: NSObject {
     private func holdDown() -> Bool {
         let busy = phase == .requesting || phase == .recording
         if busy && (trigger == .handsFree || trigger == .button) { stop(); return false }
-        guard phase == .idle else { return false }
+        guard phase == .idle else {
+            // Still transcribing or pasting the last dictation: say so rather than ignore the key.
+            if phase == .processing || phase == .delivering { recordingBar.flash("Still finishing the last one", restoring: true) }
+            return false
+        }
         if holdTaps.pressed(at: ProcessInfo.processInfo.systemUptime) { begin(.handsFree); return false }
         begin(.hold)
         return true
     }
     private func holdUp() {
         guard trigger == .hold else { return }
-        // A tap is the first half of a double tap (or a slip): drop it rather than paste nothing.
-        if holdTaps.released(at: ProcessInfo.processInfo.systemUptime), phase == .requesting || phase == .recording { discard() }
-        else { stop() }
+        let live = phase == .requesting || phase == .recording
+        switch holdTaps.released(at: ProcessInfo.processInfo.systemUptime) {
+        // A tap is the first half of a double tap (or a slip); Fn with another key is a keyboard
+        // shortcut. Either way its blip is dropped rather than pasting nothing.
+        case .tap where live, .chord where live: discard()
+        default: stop()
+        }
     }
 
     /// The pill's body, and one press of the hands-free shortcut.
@@ -785,6 +796,11 @@ final class Dictation: NSObject {
 
     private func showRecovery(_ text: String) {
         guard !text.isEmpty, let screen = NSScreen.main else { return }
+        if let holder = TextDelivery.secureInputHolder() {
+            log.notice("Couldn't type: Secure Input is held by \(holder, privacy: .public); text copied")
+            // Copy it now, so ⌘V works as soon as the password field lets go.
+            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+        }
         recoveryText = text
         recordingBar.suppress(true)
         let size = NSSize(width: 340, height: 54)
@@ -797,10 +813,17 @@ final class Dictation: NSObject {
         let card = NSView(frame: NSRect(origin: .zero, size: size))
         card.wantsLayer = true; card.layer?.cornerRadius = 13
         card.layer?.backgroundColor = NSColor(white: 0.12, alpha: 0.97).cgColor
-        let label = NSTextField(labelWithString: "Could not insert at cursor")
-        label.toolTip = "Select a text field, then press Control–Command–V to paste your last transcript."
-        label.font = .systemFont(ofSize: 13, weight: .medium); label.textColor = .white
-        label.frame = NSRect(x: 14, y: 17, width: 191, height: 20)
+        // A password field (often one a browser forgot to let go of) blocks typing everywhere;
+        // say who has it, since nothing else on screen explains why the words didn't appear.
+        let holder = TextDelivery.secureInputHolder()
+        let label = NSTextField(labelWithString: holder.map { "Blocked by \($0) · copied" } ?? "Could not insert at cursor")
+        label.toolTip = holder.map { "A password field in \($0) has the keyboard, so macOS stops other apps from typing. Your text is copied: click out of the password field (or quit and reopen \($0)), then press ⌘V." }
+            ?? "Select a text field, then press Control–Command–V to paste your last transcript."
+        label.lineBreakMode = .byWordWrapping
+        label.font = .systemFont(ofSize: holder == nil ? 13 : 12, weight: .medium); label.textColor = .white
+        // A long app name wraps onto a second line rather than hiding "copied".
+        label.maximumNumberOfLines = 2
+        label.frame = holder == nil ? NSRect(x: 14, y: 17, width: 191, height: 20) : NSRect(x: 14, y: 9, width: 191, height: 36)
         card.addSubview(label)
         let copy = RecordingButton(frame: NSRect(x: 207, y: 10, width: 82, height: 34))
         copy.title = "Copy text"; copy.bezelStyle = .rounded; copy.target = self; copy.action = #selector(copyRecovery)

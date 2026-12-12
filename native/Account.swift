@@ -76,7 +76,9 @@ import os
         // Only a page this app opened counts, so a stray or replayed link can't sign anyone in.
         guard let state, let attempt = attempts[state] else {
             log.notice("Ignored a sign-in callback this app didn't ask for")
-            if !signedIn { phase = .failed("That sign-in link has expired. Try again.") }
+            if let message = AuthProtocol.strayLinkMessage(signedIn: signedIn, signInPending: !attempts.isEmpty || phase == .signingIn) {
+                phase = .failed(message)
+            }
             return true
         }
         attempts[state] = nil

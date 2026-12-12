@@ -63,28 +63,36 @@ struct RootView: View {
         .overlay(alignment: .top) {
             if !store.showingSettings && !model.permissionsReady {
                 PermissionBanner().padding(.top, 58).transition(.opacity)
+            } else if !store.showingSettings, let pending = Updates.shared.pending {
+                UpdateBanner(pending: pending).padding(.top, 58).transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.permissionsReady)
+        .animation(.easeOut(duration: 0.2), value: Updates.shared.pending)
         .frame(minWidth: 700, minHeight: 420)
     }
 
     private var mainView: some View {
         HStack(spacing: 0) {
             SidebarView()
-                .frame(width: M.sidebarWidth)
-                .frame(width: store.sidebarVisible ? M.sidebarWidth : 0, alignment: .leading)
+                // Closed: hidden entirely, the page takes the whole window.
+                .frame(width: store.sidebarVisible ? SidebarView.expandedWidth : 0, alignment: .leading)
                 .clipped()
                 .background(Palette.sidebar)
-                // Hairline divider at x = 335.5 (device pixel 671 @2x), inside the sidebar's last half point.
+                // Hairline divider inside the sidebar's last half point.
                 .overlay(alignment: .trailing) {
                     Rectangle()
                         .fill(Palette.divider)
                         .frame(width: 1 / (NSScreen.main?.backingScaleFactor ?? 2))
                 }
-            ConversationView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Palette.content)
+            Group {
+                switch store.page {
+                case .home: ConversationView()
+                case .live: LivePage()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.content)
         }
         .overlay(alignment: .top) {
             // macOS 26 blurs content under the toolbar itself (toolbarTopEdge). Its header
@@ -127,13 +135,52 @@ private struct PermissionBanner: View {
     }
 }
 
+/// A newer Yapper: ready to install with a restart, or (automatic install off) on the website.
+private struct UpdateBanner: View {
+    let pending: Updates.Pending
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Color(red: 0.45, green: 0.75, blue: 1))
+            Text(Self.message(pending))
+                .font(Fonts.chip)
+                .foregroundStyle(Palette.answerText)
+            if case .downloading = pending {} else {
+                Button(Self.action(pending)) { Updates.shared.update() }
+                    .buttonStyle(SoftButtonStyle())
+            }
+        }
+        .padding(.leading, 14).padding(.trailing, Self.hasButton(pending) ? 5 : 14).padding(.vertical, 5)
+        .background(Capsule().fill(Palette.chip))
+        .accessibilityElement(children: .contain)
+    }
+
+    static func message(_ pending: Updates.Pending) -> String {
+        switch pending {
+        case .ready(let version): "Yapper \(version) is ready to install."
+        case .available(let version): "Yapper \(version) is available."
+        case .downloading(let version): "Downloading Yapper \(version)…"
+        }
+    }
+    static func hasButton(_ pending: Updates.Pending) -> Bool {
+        if case .downloading = pending { return false }
+        return true
+    }
+    static func action(_ pending: Updates.Pending) -> String {
+        if case .ready = pending { return "Restart to Update" }
+        return "Update"
+    }
+}
+
 /// Toolbar controls positioned to the measured centres (see Metrics.swift).
 private struct ToolbarControls: View {
     @Environment(Store.self) private var store
     @EnvironmentObject private var model: FlowModel
 
     var body: some View {
-        GeometryReader { geo in
+        GeometryReader { _ in
             Button {
                 withAnimation(.smooth(duration: 0.3)) { store.sidebarVisible.toggle() }
             } label: {
@@ -143,30 +190,9 @@ private struct ToolbarControls: View {
             .keyboardShortcut("s", modifiers: [.control, .command])
             .help(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
             .accessibilityLabel(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
-            .position(M.sidebarToggleCenter)
+            // Open: at the sidebar's right end. Closed: beside the traffic lights.
+            .position(x: store.sidebarVisible ? SidebarView.expandedWidth - 22 : M.sidebarToggleCenter.x, y: M.sidebarToggleCenter.y)
 
-            // Starts an empty session beside the sidebar toggle.
-            Button {
-                withAnimation(.smooth(duration: 0.2)) { model.newSession() }
-            } label: {
-                GlassGlyph(systemName: "square.and.pencil")
-            }
-            .buttonStyle(.plain)
-            .help("New Session (⌘N)")
-            .accessibilityLabel("New Session")
-            .position(x: M.sidebarToggleCenter.x + M.glassButtonDiameter + 8, y: M.sidebarToggleCenter.y)
-
-            // Flips the main window to the settings pages in place (RootView shows the back button).
-            Button {
-                withAnimation(.smooth(duration: 0.28)) { store.showingSettings = true }
-            } label: {
-                GlassGlyph(systemName: "gearshape")
-            }
-                .buttonStyle(.plain)
-                .keyboardShortcut(",", modifiers: .command)
-                .help("Settings")
-                .accessibilityLabel("Settings")
-                .position(x: geo.size.width - M.settingsTrailingCenter, y: M.sidebarToggleCenter.y)
         }
         .frame(height: M.toolbarHeight)
     }

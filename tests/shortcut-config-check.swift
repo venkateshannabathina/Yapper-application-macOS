@@ -26,6 +26,41 @@ import Carbon
         let configured=ShortcutConfiguration(hold:[.fn,rightAlt,.controlSpace],handsFree:[rightCtrl])
         assert(configured.validationError==nil && ShortcutConfiguration(settings:["shortcuts":configured.json])==configured)
 
+        // Fn from the keyboard hardware and from macOS's events: one press, one release.
+        assert(FnKeyReader.isFn(page:0xFF,usage:3) && FnKeyReader.isFn(page:0xFF01,usage:3))
+        assert(!FnKeyReader.isFn(page:0x07,usage:3) && !FnKeyReader.isFn(page:0xFF,usage:4))
+        assert(FnKeyReader.isOtherKey(page:0x07,usage:0x2A))        // Delete
+        assert(!FnKeyReader.isOtherKey(page:0x07,usage:0xE3))       // Command comes through flags
+        assert(!FnKeyReader.isOtherKey(page:0x07,usage:0x01))       // roll-over error, not a key
+        var fnState=FnSources()
+        assert(fnState.report(down:true,hardware:true,at:1.000))    // hardware sees it first
+        assert(!fnState.report(down:true,hardware:false,at:1.004))  // macOS's copy of the press
+        assert(fnState.report(down:false,hardware:true,at:1.080))   // a quick tap's release
+        assert(!fnState.report(down:true,hardware:false,at:1.090))  // macOS's late press: an echo
+        assert(!fnState.report(down:false,hardware:false,at:1.095))
+        assert(fnState.report(down:true,hardware:false,at:2.0))     // only macOS hears this one
+        assert(fnState.report(down:false,hardware:false,at:2.5))
+        assert(fnState.report(down:true,hardware:true,at:3.0)); fnState.reset()
+        assert(!fnState.down && fnState.report(down:true,hardware:false,at:3.01))  // after a reset
+
+        // Control-Option pressed twice quickly: Live dictate.
+        let lc=UInt32(kVK_Control), lo=UInt32(kVK_Option), rc=UInt32(kVK_RightControl), sh=UInt32(kVK_Shift)
+        var live=ModifierDoubleTap()
+        assert(!live.changed([lc],at:1.00) && !live.changed([lc,lo],at:1.02))
+        assert(!live.changed([lo],at:1.10) && !live.changed([],at:1.12))          // first press
+        assert(!live.changed([lo],at:1.30) && !live.changed([lo,rc],at:1.32))      // either side counts
+        assert(!live.changed([rc],at:1.40) && live.changed([],at:1.42))            // second press: Live
+        assert(!live.changed([lc,lo],at:2.0) && !live.changed([],at:2.1))
+        assert(!live.changed([lc,lo],at:3.0) && !live.changed([],at:3.1))          // 0.9 s apart: no
+        assert(!live.changed([lc,lo],at:4.0) && !live.changed([],at:4.1))
+        live.spoil()                                                                // a key typed between
+        assert(!live.changed([lc,lo],at:4.3) && !live.changed([],at:4.4))
+        assert(!live.changed([lc,lo],at:5.0) && !live.changed([lc,lo,sh],at:5.05)) // a third modifier
+        assert(!live.changed([],at:5.1) && !live.changed([lc,lo],at:5.3) && !live.changed([],at:5.4))
+        assert(!live.changed([lc,lo],at:6.0) && !live.changed([],at:6.8))          // held, not pressed
+        assert(!live.changed([lc,lo],at:7.0) && !live.changed([],at:7.1))
+        assert(!live.changed([lc,lo],at:7.3) && live.changed([],at:7.4))
+
         // An external keyboard may deliver the same aggregate flag without
         // the optional side-specific bits. Test both formats.
         let right=UInt32(kVK_RightOption), left=UInt32(kVK_Option)
@@ -70,9 +105,32 @@ import Carbon
         router.handleModifier(code:UInt32(kVK_RightControl),flags:.control)
         router.handleModifier(code:UInt32(kVK_RightControl),flags:[])
         assert(toggled==1)
+
+        // A release lost while nothing recorded (Yapper was busy, then the Mac slept): the
+        // next press still starts a dictation instead of being ignored.
+        var busy=true
+        router.onHoldDown={if busy{return false};started+=1;return true}
+        router.handleModifier(code:right,flags:rightFlag)          // press while busy: ignored
+        busy=false                                                 // its release never arrives
+        router.handleModifier(code:right,flags:rightFlag)          // next press
+        assert(started==2)
+        router.handleModifier(code:right,flags:[])
+        assert(ended==2)
+        router.onHoldDown={started+=1;return true}
+
+        // After wake: keys macOS says are up are let go, ending a hold whose release was lost.
+        router.handleModifier(code:right,flags:rightFlag)
+        assert(started==3)
+        router.syncModifiers(flags:[])
+        assert(ended==3)
+        var synced=ShortcutModifierState()
+        synced.update(code:UInt32(kVK_Function),flags:.function)
+        assert(synced.missedRelease(code:UInt32(kVK_Function),flags:.function))
+        assert(!synced.sync(flags:.function) && synced.pressed==[UInt32(kVK_Function)])
+        assert(synced.sync(flags:[]) && synced.pressed.isEmpty)
         router.suspend()
         router.handleModifier(code:right,flags:rightFlag)
-        assert(started==1)
+        assert(started==3)
         let headset=HeadsetButtonMonitor()
         var headsetDown=0,headsetUp=0
         headset.onDown={headsetDown+=1};headset.onUp={headsetUp+=1}

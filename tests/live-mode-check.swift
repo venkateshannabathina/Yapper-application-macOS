@@ -82,20 +82,26 @@ import Foundation
         // Unrelated events don't merge.
         assert(DeviceEvent.merge(.connected(buds, movedFrom: nil), .soundMoved(from: speakers, to: monitor)) == nil)
 
-        // Fn: hold to talk, double-tap for Hands-free.
+        // Fn: hold to talk, double-tap for Hands-free; a press with another key is a shortcut.
         var taps = HoldTaps()
-        assert(!taps.pressed(at: 10))              // a hold begins at once
-        assert(!taps.released(at: 12))             // held 2 s: a dictation, not a tap
-        assert(!taps.pressed(at: 12.2))            // so the next press is a plain hold
-        assert(taps.released(at: 12.35))           // 0.15 s: a tap (its blip is dropped)
-        assert(taps.pressed(at: 12.6))             // a second press 0.25 s later: double tap
-        assert(!taps.released(at: 12.7))           // the double tap's own release is nothing
+        assert(!taps.pressed(at: 10))                    // a hold begins at once
+        assert(taps.released(at: 12) == .held)           // held 2 s: a dictation
+        assert(!taps.pressed(at: 12.2))                  // so the next press is a plain hold
+        assert(taps.released(at: 12.35) == .tap)         // 0.15 s: a tap (its blip is dropped)
+        assert(taps.pressed(at: 12.6))                   // a second press 0.25 s later: double tap
+        assert(taps.released(at: 12.7) == .held)         // the double tap's own release is nothing
         assert(!taps.pressed(at: 20))
-        assert(taps.released(at: 20.1))
-        assert(!taps.pressed(at: 20.6))            // too late (0.5 s): a new hold
-        assert(!taps.released(at: 21.5))
-        assert(!taps.pressed(at: 21.6))            // after a hold, never a double tap
+        assert(taps.released(at: 20.1) == .tap)
+        assert(!taps.pressed(at: 20.6))                  // too late (0.5 s): a new hold
+        assert(taps.released(at: 21.5) == .held)
+        assert(!taps.pressed(at: 21.6))                  // after a hold, never a double tap
+        taps.chorded()                                   // Fn-Delete: another key during the press
+        assert(taps.released(at: 21.7) == .chord)        // dropped, not dictated
+        assert(!taps.pressed(at: 21.9))                  // and never half of a double tap
+        assert(taps.released(at: 22) == .tap)
+        assert(!taps.pressed(at: 30)); taps.chorded()
+        assert(taps.released(at: 33) == .held)           // a key brushed during a long dictation keeps it
 
-        print("PASS live mode: earphone rule, double press, Fn double tap, device notices")
+        print("PASS live mode: earphone rule, double press, Fn hold and double tap, device notices")
     }
 }

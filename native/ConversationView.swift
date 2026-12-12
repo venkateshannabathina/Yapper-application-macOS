@@ -1,100 +1,164 @@
 import SwiftUI
 
-/// The main pane: the current session's dictations as bubbles, with an assistant's summary under
-/// the ones sent to it. A new session shows a short prompt until its first dictation.
+/// Home: every dictation, newest first, in one box per day (Today, Yesterday, then dates), with
+/// its time and a copy button. An assistant's summary sits under the dictations sent to it.
 struct ConversationView: View {
     @EnvironmentObject private var model: FlowModel
 
+    private var days: [(String, [TranscriptEntry])] {
+        var order: [String] = [], groups: [String: [TranscriptEntry]] = [:]
+        for entry in model.history.sorted(by: { $0.date > $1.date }) {
+            let day = Self.day(entry.date)
+            if groups[day] == nil { order.append(day) }
+            groups[day, default: []].append(entry)
+        }
+        return order.map { ($0, groups[$0]!) }
+    }
+    private static func day(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "Today" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        return date.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
+    }
+
     var body: some View {
-        let entries = model.currentEntries
-        if entries.isEmpty {
+        if model.history.isEmpty {
             VStack(spacing: 6) {
-                Text("New Session").font(Fonts.answer).foregroundStyle(Palette.answerText)
+                Text("Yapper").font(Fonts.answer).foregroundStyle(Palette.answerText)
                 Text("Dictate anywhere and it lands here.").font(Fonts.chip).foregroundStyle(Palette.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            // A fresh thread per session, so switching starts at that session's latest dictation.
-            DictationThread(transcripts: entries.reversed()).id(model.currentSessionID)
-        }
-    }
-}
-
-private struct UserBubble: View {
-    let text: String
-    var body: some View {
-        Text(text)
-            .font(Fonts.bubble)
-            .foregroundStyle(Palette.bubbleText)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, M.bubbleHPad)
-            .padding(.vertical, 7)
-            .frame(minHeight: M.bubbleHeight)
-            .background {
-                // One line: a 33 pt capsule, as in Siri. Longer dictations wrap into a rounded bubble.
-                ZStack {
-                    RoundedRectangle(cornerRadius: M.bubbleHeight / 2, style: .continuous).fill(Palette.bubble)
-                    BubbleTail().fill(Palette.bubble)
-                }
-            }
-            .textSelection(.enabled)
-    }
-}
-
-/// Yapper's dictated transcripts, oldest first like a chat, shown as Siri user bubbles. A new
-/// dictation appears at the bottom and the thread scrolls down to it.
-private struct DictationThread: View {
-    let transcripts: [TranscriptEntry]
-    private static let end = "thread-end"
-
-    var body: some View {
-        GeometryReader { geo in
-            let column = M.columnWidth(forPane: geo.size.width)
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    VStack(alignment: .trailing, spacing: 14) {
-                        ForEach(transcripts) { entry in
-                            VStack(alignment: .trailing, spacing: 0) {
-                                UserBubble(text: entry.text)
-                                    .frame(maxWidth: column * 0.8, alignment: .trailing)
-                                    .help(entry.date.formatted(date: .abbreviated, time: .shortened))
-                                // Sent to an assistant: its summary sits under the bubble, like Siri's answer.
-                                if let agent = entry.agent {
-                                    AgentReplyView(agent: agent, reply: entry.reply, sent: entry.date, expectsReply: entry.requestID != nil)
-                                        .padding(.top, M.answerTop - M.bubbleTop - M.bubbleHeight)
-                                        .padding(.bottom, 18)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
+            ScrollView(.vertical) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(days, id: \.0) { day, entries in
+                        Text(day.uppercased())
+                            .font(.system(size: 11.5, weight: .semibold)).kerning(0.8)
+                            .foregroundStyle(Palette.secondary)
+                            .padding(.leading, 4).padding(.bottom, 8)
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                                if index > 0 { Rectangle().fill(Ink.line).frame(height: 1) }
+                                DictationRow(entry: entry)
                             }
-                            .id(entry.id)
                         }
-                        // Scroll target below the newest entry, so its chip and speaker button
-                        // stop clear of the window's bottom edge.
-                        Color.clear.frame(height: 40).id(Self.end)
+                        .background(Ink.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.04), lineWidth: 1))
+                        .padding(.bottom, 26)
                     }
-                    .padding(.top, M.bubbleTop - M.toolbarHeight)
-                    .padding(.trailing, M.bubbleColumnInset)
-                    .frame(width: column, alignment: .trailing)
-                    .frame(maxWidth: .infinity)
                 }
-                .scrollIndicators(.automatic)
-                .toolbarTopEdge()
-                .onAppear { DispatchQueue.main.async { proxy.scrollTo(Self.end, anchor: .bottom) } }
-                .onChange(of: transcripts.last?.id) { _, _ in
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(Self.end, anchor: .bottom) }
-                }
-                // An agent's summary arriving under the latest bubble makes it taller; keep it in view.
-                .onChange(of: transcripts.last?.reply?.summary) { _, _ in
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(Self.end, anchor: .bottom) }
-                }
+                .frame(maxWidth: M.columnMaxWidth)
+                .padding(.horizontal, M.columnMinMargin)
+                .padding(.top, 14)
+                .padding(.bottom, 30)
+                .frame(maxWidth: .infinity)   // the column sits in the middle of the page
             }
+            .scrollIndicators(.automatic)
+            .toolbarTopEdge()
+            .overlay(alignment: .top) { StatBar(stats: DictationStats(model.history.map { ($0.date, $0.text) })) }
         }
     }
 }
+
+/// The counters in the toolbar band: words and dictations on the left, the streak on the right.
+/// Worked out from your dictations on this Mac; they roll up to each new total.
+private struct StatBar: View {
+    let stats: DictationStats
+    @Environment(Store.self) private var store
+    var body: some View {
+        HStack(spacing: 8) {
+            StatPill(value: stats.totalWords, label: stats.totalWords == 1 ? "word" : "words", symbol: nil, color: Palette.hex(0x6D5BD0))
+            StatPill(value: stats.dictations, label: stats.dictations == 1 ? "dictation" : "dictations", symbol: nil, color: Palette.hex(0x1E9E83))
+            Spacer(minLength: 8)
+            StatPill(value: stats.streak, label: "day streak", symbol: "flame.fill", color: Palette.hex(0xE8692A))
+        }
+        .padding(.horizontal, 16)
+        // With the sidebar closed, clear of the traffic lights and the sidebar button.
+        .padding(.leading, store.sidebarVisible ? 0 : M.sidebarToggleCenter.x + M.glassButtonDiameter / 2 - 4)
+        .frame(height: M.toolbarHeight)
+    }
+}
+
+/// A plain coloured capsule: a number that rolls up to its value, and a label.
+private struct StatPill: View {
+    let value: Int
+    let label: String
+    let symbol: String?
+    let color: Color
+    @State private var shown = 0
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .bold)) }
+            Text(shown.formatted())
+                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .contentTransition(.numericText(value: Double(shown)))
+            Text(label)
+                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                .opacity(0.85)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background(Capsule().fill(color))
+        .onAppear { roll(to: value) }
+        .onChange(of: value) { _, new in roll(to: new) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(value) \(label)")
+    }
+
+    private func roll(to target: Int) {
+        withAnimation(.spring(response: 0.9, dampingFraction: 0.85)) { shown = target }
+    }
+}
+
+/// The time, the words, and a copy button; an assistant's summary underneath when there is one.
+private struct DictationRow: View {
+    let entry: TranscriptEntry
+    @State private var copied = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(entry.date.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                .frame(width: 64, alignment: .leading)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(entry.text)
+                    .font(.system(size: 14.5)).foregroundStyle(Palette.answerText)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let agent = entry.agent {
+                    AgentReplyView(agent: agent, reply: entry.reply, sent: entry.date, expectsReply: entry.requestID != nil)
+                }
+            }
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(entry.text, forType: .string)
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.chipText)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Palette.chip))
+            }
+            .buttonStyle(.plain)
+            .help(copied ? "Copied" : "Copy")
+            .accessibilityLabel("Copy")
+        }
+        .padding(.horizontal, 18).padding(.vertical, 14)
+    }
+}
+
+
 
 /// An assistant's report in Siri's answer layout: one sentence, short bullets, then a chip
 /// naming who answered. Until the report arrives it says the request is with the assistant.
-private struct AgentReplyView: View {
+struct AgentReplyView: View {
     let agent: String
     let reply: TranscriptEntry.Reply?
     let sent: Date
@@ -109,7 +173,7 @@ private struct AgentReplyView: View {
                 Text(reply.summary).font(Fonts.chip).foregroundStyle(Palette.chipText)
             } else if let reply {
                 Text(reply.summary)
-                    .font(Fonts.answer)
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Palette.answerText)
                     .lineSpacing(0.5)
                     .lineLimit(3)
@@ -157,24 +221,6 @@ private struct AgentReplyView: View {
     }
 }
 
-/// Tail measured from the @2x capture: it leaves the bottom edge ≈12.5 pt from the right,
-/// curls to a rounded tip ≈4 pt inside the right edge and 4 pt below the bubble, and
-/// rejoins the right side ≈9 pt above the bottom. Drawn separately so winding never cuts a notch.
-private struct BubbleTail: Shape {
-    func path(in r: CGRect) -> Path {
-        Path { t in
-            t.move(to: CGPoint(x: r.maxX - 14, y: r.maxY - 2))
-            t.addQuadCurve(to: CGPoint(x: r.maxX - 4.5, y: r.maxY + 3.5),
-                           control: CGPoint(x: r.maxX - 8, y: r.maxY + 0.5))
-            t.addQuadCurve(to: CGPoint(x: r.maxX - 2.5, y: r.maxY + 2.5),
-                           control: CGPoint(x: r.maxX - 2.5, y: r.maxY + 4.8))
-            t.addQuadCurve(to: CGPoint(x: r.maxX - 1, y: r.maxY - 10),
-                           control: CGPoint(x: r.maxX - 4.5, y: r.maxY - 3))
-            t.addLine(to: CGPoint(x: r.maxX - 14, y: r.maxY - 10))
-            t.closeSubpath()
-        }
-    }
-}
 
 /// Beside the source chip: switches "Read summary aloud" on or off. Turning it on reads this
 /// summary straight away; turning it off stops any reading.
