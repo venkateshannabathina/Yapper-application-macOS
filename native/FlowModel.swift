@@ -170,7 +170,7 @@ final class FlowModel: ObservableObject {
         beginShortcutMonitor()
     }
     private func beginShortcutMonitor(){
-        shortcutMonitor=NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp,.flagsChanged]){[weak self] event in
+        shortcutMonitor=NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp,.flagsChanged,.otherMouseDown,.otherMouseUp]){[weak self] event in
             guard let self,self.shortcutCapture != nil else{return event}
             switch self.shortcutReader.event(event) {
             case .none: break
