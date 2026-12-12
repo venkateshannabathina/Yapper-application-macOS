@@ -1,21 +1,21 @@
 import SwiftUI
 
-/// The main pane: the current session's dictations as bubbles, with an assistant's summary under
-/// the ones sent to it. A new session shows a short prompt until its first dictation.
+/// Home: every dictation as a bubble, newest at the bottom, with an assistant's summary under
+/// the ones sent to it.
 struct ConversationView: View {
     @EnvironmentObject private var model: FlowModel
 
     var body: some View {
-        let entries = model.currentEntries
+        let entries = model.history
         if entries.isEmpty {
             VStack(spacing: 6) {
-                Text("New Session").font(Fonts.answer).foregroundStyle(Palette.answerText)
+                Text("Yapper").font(Fonts.answer).foregroundStyle(Palette.answerText)
                 Text("Dictate anywhere and it lands here.").font(Fonts.chip).foregroundStyle(Palette.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             // A fresh thread per session, so switching starts at that session's latest dictation.
-            DictationThread(transcripts: entries.reversed()).id(model.currentSessionID)
+            DictationThread(transcripts: entries.reversed())
         }
     }
 }

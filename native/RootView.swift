@@ -75,19 +75,22 @@ struct RootView: View {
     private var mainView: some View {
         HStack(spacing: 0) {
             SidebarView()
-                .frame(width: M.sidebarWidth)
-                .frame(width: store.sidebarVisible ? M.sidebarWidth : 0, alignment: .leading)
-                .clipped()
                 .background(Palette.sidebar)
-                // Hairline divider at x = 335.5 (device pixel 671 @2x), inside the sidebar's last half point.
+                // Hairline divider inside the sidebar's last half point.
                 .overlay(alignment: .trailing) {
                     Rectangle()
                         .fill(Palette.divider)
                         .frame(width: 1 / (NSScreen.main?.backingScaleFactor ?? 2))
                 }
-            ConversationView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Palette.content)
+            Group {
+                switch store.page {
+                case .home: ConversationView()
+                case .insights: InsightsPage()
+                case .live: LivePage()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.content)
         }
         .overlay(alignment: .top) {
             // macOS 26 blurs content under the toolbar itself (toolbarTopEdge). Its header
@@ -175,7 +178,7 @@ private struct ToolbarControls: View {
     @EnvironmentObject private var model: FlowModel
 
     var body: some View {
-        GeometryReader { geo in
+        GeometryReader { _ in
             Button {
                 withAnimation(.smooth(duration: 0.3)) { store.sidebarVisible.toggle() }
             } label: {
@@ -187,28 +190,6 @@ private struct ToolbarControls: View {
             .accessibilityLabel(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
             .position(M.sidebarToggleCenter)
 
-            // Starts an empty session beside the sidebar toggle.
-            Button {
-                withAnimation(.smooth(duration: 0.2)) { model.newSession() }
-            } label: {
-                GlassGlyph(systemName: "square.and.pencil")
-            }
-            .buttonStyle(.plain)
-            .help("New Session (⌘N)")
-            .accessibilityLabel("New Session")
-            .position(x: M.sidebarToggleCenter.x + M.glassButtonDiameter + 8, y: M.sidebarToggleCenter.y)
-
-            // Flips the main window to the settings pages in place (RootView shows the back button).
-            Button {
-                withAnimation(.smooth(duration: 0.28)) { store.showingSettings = true }
-            } label: {
-                GlassGlyph(systemName: "gearshape")
-            }
-                .buttonStyle(.plain)
-                .keyboardShortcut(",", modifiers: .command)
-                .help("Settings")
-                .accessibilityLabel("Settings")
-                .position(x: geo.size.width - M.settingsTrailingCenter, y: M.sidebarToggleCenter.y)
         }
         .frame(height: M.toolbarHeight)
     }

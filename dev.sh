@@ -41,6 +41,7 @@ TESTS=(
     "app-flow-check|native/AppFlow.swift"
     "app-location-check|native/AppLocation.swift"
     "feedback-check|native/FeedbackReport.swift"
+    "insights-check|native/DictationStats.swift"
     "audio-level|native/AudioLevelMeter.swift"
     "cues-check|native/Cues.swift"
     "data-folder-check|native/DataFolder.swift"

@@ -273,7 +273,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func showFeedback() {showHome();MainActor.assumeIsolated { let s=Store.shared;s.settingsTab = .about;s.showingSettings = true;s.feedbackOpen = true }}
     @objc func showOnboarding() {showHome();model.replayWelcome()}
     /// Also in the menu-bar menu; opens the window so you see the empty session.
-    @MainActor @objc func newSession() {model.newSession();Store.shared.showingSettings=false;showHome()}
     @objc func showPermissions() {showHome();model.requestSetup()}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {showHome();return true}
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
@@ -315,7 +314,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func menus() {
         let bar=NSMenu(),app=NSMenu()
         let root=NSMenuItem();root.submenu=app;bar.addItem(root)
-        app.addItem(withTitle:"New Session",action:#selector(newSession),keyEquivalent:"n").target=self
         app.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",").target=self
         MainActor.assumeIsolated { if let update=Updates.shared.menuItem() {app.addItem(update)} }
         app.addItem(withTitle:"Send Feedback…",action:#selector(showFeedback),keyEquivalent:"").target=self
@@ -343,7 +341,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu=NSMenu();menu.addItem(withTitle:"Open Yapper",action:#selector(showHome),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Live dictate",action:#selector(toggleLive),keyEquivalent:"").target=self
         menu.addItem(.separator())
-        menu.addItem(withTitle:"New Session",action:#selector(newSession),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:"").target=self
         MainActor.assumeIsolated { if let update=Updates.shared.menuItem() {menu.addItem(update)} }
         menu.addItem(withTitle:"Send Feedback…",action:#selector(showFeedback),keyEquivalent:"").target=self
@@ -365,7 +362,7 @@ extension Host: NSMenuItemValidation {
     func validateMenuItem(_ item:NSMenuItem)->Bool {
         switch item.action {
         case #selector(signOut)?: return MainActor.assumeIsolated {Account.shared.signedIn}
-        case #selector(showSettings)?,#selector(newSession)?,#selector(showPermissions)?: return model.screen == .main
+        case #selector(showSettings)?,#selector(showPermissions)?: return model.screen == .main
         case #selector(showOnboarding)?: return model.screen != .signIn
         case #selector(toggleLive)?:
             // A tick while Live is on; turning it on needs the main window (its result shows there).
