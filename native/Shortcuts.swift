@@ -672,6 +672,9 @@ final class GlobalShortcutRouter {
         // Release existing modifier shortcuts first. Never start a subset
         // merely because a larger combination is being released.
         for (id,keys) in modifierBindings where pressed.contains(id) && keys != modifierState.pressed {
+            // Another modifier joined in (Control, then Option for Live): that's a different
+            // shortcut, so this press is a chord, never a tap or half of a double tap.
+            if keys.isStrictSubset(of:modifierState.pressed) && activeHold==id {onChord()}
             receive(id,down:false)
         }
         if down,let match=modifierBindings.first(where:{$0.value==modifierState.pressed}) {
