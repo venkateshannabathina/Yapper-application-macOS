@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The main window's sidebar: the Yapper hand, the three pages, and Settings at the bottom.
+/// The main window's sidebar: the three pages, and Settings at the bottom.
 /// The toolbar's sidebar button hides it completely and brings it back.
 struct SidebarView: View {
     @Environment(Store.self) private var store
@@ -10,7 +10,7 @@ struct SidebarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Color.clear.frame(height: M.toolbarHeight + 4)   // below the traffic lights and toolbar buttons
-            logo.frame(width: 44, height: 40).padding(.bottom, 12)
+            Color.clear.frame(height: 8)
             ForEach(MainPage.allCases) { page in
                 SidebarItem(title: page.title, symbol: page.symbol, selected: store.page == page, expanded: expanded) {
                     store.page = page
@@ -27,21 +27,6 @@ struct SidebarView: View {
         .frame(width: Self.expandedWidth, alignment: .leading)
         .frame(maxHeight: .infinity)
     }
-
-    @ViewBuilder private var logo: some View {
-        if let image = Self.logoImage {
-            Image(nsImage: image).resizable().interpolation(.high)
-                .renderingMode(.template).foregroundStyle(Palette.rowTitle)
-                .frame(width: 30, height: 30)
-                .accessibilityLabel("Yapper")
-        }
-    }
-
-    static let logoImage: NSImage? = {
-        let image = Bundle.main.url(forResource: "YapperLogo", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
-        image?.isTemplate = true
-        return image
-    }()
 }
 
 /// One row: an icon, and its short name while the sidebar is open.
