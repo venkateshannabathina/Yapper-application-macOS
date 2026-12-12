@@ -67,13 +67,10 @@ private struct StatBar: View {
     @Environment(Store.self) private var store
     var body: some View {
         HStack(spacing: 8) {
-            StatPill(value: stats.totalWords, label: stats.totalWords == 1 ? "word" : "words", symbol: "text.bubble.fill",
-                     colors: [Palette.hex(0x8B5CF6), Palette.hex(0x3B82F6)])
-            StatPill(value: stats.dictations, label: stats.dictations == 1 ? "dictation" : "dictations", symbol: "waveform",
-                     colors: [Palette.hex(0x14B8A6), Palette.hex(0x22C55E)])
+            StatPill(value: stats.totalWords, label: stats.totalWords == 1 ? "word" : "words", symbol: nil, color: Palette.hex(0x6D5BD0))
+            StatPill(value: stats.dictations, label: stats.dictations == 1 ? "dictation" : "dictations", symbol: nil, color: Palette.hex(0x1E9E83))
             Spacer(minLength: 8)
-            StatPill(value: stats.streak, label: stats.streak == 1 ? "day streak" : "day streak", symbol: "flame.fill",
-                     colors: [Palette.hex(0xF97316), Palette.hex(0xEC4899)])
+            StatPill(value: stats.streak, label: "day streak", symbol: "flame.fill", color: Palette.hex(0xE8692A))
         }
         .padding(.horizontal, 16)
         // With the sidebar closed, clear of the traffic lights and the sidebar button.
@@ -82,18 +79,17 @@ private struct StatBar: View {
     }
 }
 
-/// A glossy gradient capsule: an icon, a number that rolls up to its value, and a label.
+/// A plain coloured capsule: a number that rolls up to its value, and a label.
 private struct StatPill: View {
     let value: Int
     let label: String
-    let symbol: String
-    let colors: [Color]
+    let symbol: String?
+    let color: Color
     @State private var shown = 0
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .bold))
+            if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .bold)) }
             Text(shown.formatted())
                 .font(.system(size: 15, weight: .heavy, design: .rounded))
                 .monospacedDigit()
@@ -105,13 +101,7 @@ private struct StatPill: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 12)
         .frame(height: 30)
-        .background {
-            Capsule().fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            // The shine: a soft highlight across the top half.
-            Capsule().fill(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0)], startPoint: .top, endPoint: .center))
-        }
-        .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 1))
-        .shadow(color: (colors.last ?? .clear).opacity(0.45), radius: 8, y: 2)
+        .background(Capsule().fill(color))
         .onAppear { roll(to: value) }
         .onChange(of: value) { _, new in roll(to: new) }
         .accessibilityElement(children: .ignore)
