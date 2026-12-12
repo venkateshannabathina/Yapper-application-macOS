@@ -25,7 +25,7 @@ Live reads answers aloud. Through speakers the microphone would hear them, so it
 - A press with another key in it (Fn-Delete, Fn-arrow, an F-key) is a keyboard shortcut: its recording is dropped, unless Fn was held 1.5 s or more.
 - Fn is read two ways at once: macOS's key events and the keyboard hardware itself (`FnKeyReader` in `native/FnKey.swift`, under Input Monitoring). The hardware still reports Fn while an app holds Secure Input or another app's event tap swallows it; `FnSources` merges the two into one press.
 - This works for whatever the hold shortcut is (`HoldTaps` in `native/LiveMode.swift`).
-- If macOS is set to do something when 🌐 is pressed (System Settings → Keyboard → "Press 🌐 key to", or a Dictation shortcut of "Press 🌐 twice"), macOS reacts to the taps too. Set it to **Do Nothing**.
+- While Fn is a shortcut, Yapper sets System Settings → Keyboard → "Press 🌐 key to" to **Do Nothing** (out of the box it opens the emoji picker on every tap), and puts the old choice back if Fn stops being a shortcut (`GlobeKey` in `native/FnKey.swift`). A Dictation shortcut of "Press 🌐 twice" still reacts; turn that one off yourself.
 
 ## Turning Live dictate on and off
 

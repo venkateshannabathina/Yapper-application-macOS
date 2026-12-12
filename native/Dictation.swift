@@ -133,6 +133,7 @@ final class Dictation: NSObject {
     func start() { begin(.button) }
     func installShortcuts(_ config:ShortcutConfiguration,allowPartial:Bool=false)->String? {
         let status=shortcuts.configure(config,allowPartial:allowPartial)
+        GlobeKey.apply(fnInUse:(config.hold+config.handsFree).contains{$0.isFn})
         if status==nil || allowPartial {
             recordingBar.setShortcutLabel((config.hold.first ?? config.handsFree.first)?.display ?? "")
         }

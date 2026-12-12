@@ -94,3 +94,39 @@ struct FnSources {
     /// macOS says Fn is up (after sleep, or a release both sources missed).
     mutating func reset() { down = false; last = nil }
 }
+
+/// macOS's own "Press 🌐 key to" setting (System Settings → Keyboard). Out of the box it opens
+/// the emoji picker, so double-tapping Fn for Hands-free also popped up emoji. While Fn is one
+/// of Yapper's shortcuts it is set to Do Nothing; the previous choice is remembered and put
+/// back when Fn stops being a shortcut.
+enum GlobeKey {
+    private static let domain = "com.apple.HIToolbox" as CFString
+    private static let key = "AppleFnUsageType" as CFString
+    /// What it was before Yapper changed it; -1 when it was never set (macOS's default).
+    private static let savedKey = "YapperGlobeKeyBefore"
+
+    /// 0 Do Nothing, 1 Change Input Source, 2 Show Emoji & Symbols, 3 Start Dictation.
+    static var current: Int? { CFPreferencesCopyAppValue(key, domain) as? Int }
+
+    static func apply(fnInUse: Bool) {
+        let defaults = UserDefaults.standard
+        if fnInUse {
+            guard current != 0 else { return }
+            if defaults.object(forKey: savedKey) == nil { defaults.set(current ?? -1, forKey: savedKey) }
+            write(0)
+        } else if let before = defaults.object(forKey: savedKey) as? Int {
+            defaults.removeObject(forKey: savedKey)
+            write(before < 0 ? nil : before)
+        }
+    }
+
+    private static func write(_ value: Int?) {
+        CFPreferencesSetValue(key, value.map { $0 as NSNumber }, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        // Have macOS reread its keyboard settings now rather than at the next login.
+        let reload = Process()
+        reload.executableURL = URL(fileURLWithPath: "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings")
+        reload.arguments = ["-u"]
+        try? reload.run()
+    }
+}
