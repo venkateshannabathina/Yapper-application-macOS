@@ -16,6 +16,7 @@ import AVFoundation
         for cue in Cue.allCases {
             assert(build.contains("\(cue.resource.name).\(cue.resource.ext)"), "build.sh doesn't copy \(cue)")
         }
+        assert(CuePlayer.volume > 0 && CuePlayer.volume <= 0.4, "Cues should stay quiet")
         print("\(Cue.allCases.count) cues present and short")
     }
 }
