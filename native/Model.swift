@@ -26,7 +26,7 @@ enum MainPage: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .home: "Home"
-        case .live: "Live"
+        case .live: "Live dictate"
         }
     }
     var symbol: String {

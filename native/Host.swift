@@ -146,6 +146,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onToggleLive={ [weak self] in self?.voice.toggleLive() }
         voice.onLive={ [weak self] on in
             guard let self else { return }
+            // Turning Live on starts a new session and shows it on the Live dictate page.
+            if on && !self.model.liveOn {
+                self.model.newSession()
+                MainActor.assumeIsolated { Store.shared.page = .live; Store.shared.showingSettings = false }
+            }
             self.model.liveOn=on
             self.status?.button?.image=NSImage(systemSymbolName:on ? "headphones":"waveform",accessibilityDescription:on ? "Yapper · Live dictate on":"Yapper")
             if !on { MainActor.assumeIsolated { Speaker.shared.stop() } }

@@ -1,53 +1,81 @@
 import SwiftUI
 
-/// Live dictation: whether it's on, a switch, and how to use it.
+/// Live dictate: one line on what it's for, the keys that turn it on, and once it is on, the new
+/// session its dictations go into (newest first).
 struct LivePage: View {
     @EnvironmentObject private var model: FlowModel
 
     var body: some View {
         MainPageScroll {
-            PageTitle(title: "Live dictation", intro: "Talk through your earphones while you're away from the keyboard. Yapper types what you say, and can send it for you.")
-            MainCard {
-                MainRow(title: model.liveOn ? "Live dictation is on" : "Live dictation is off",
-                        detail: model.liveOn ? "Double-tap your earbuds to talk." : "Connect earphones, then turn it on.") {
-                    Button(model.liveOn ? "Turn Off" : "Turn On") { model.toggleLive() }
-                        .buttonStyle(SoftButtonStyle())
+            Text("Talk through your earphones, away from your keyboard, and Yapper types and sends it for you.")
+                .font(.system(size: 15)).foregroundStyle(Palette.answerText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 18)
+            HStack(spacing: 8) {
+                KeyCap(label: "control")
+                Text("+").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.secondary)
+                KeyCap(label: "option")
+                Text(model.liveOn ? "Double-press again to turn it off" : "Double-press to start")
+                    .font(.system(size: 13)).foregroundStyle(Palette.secondary).padding(.leading, 6)
+            }
+            .padding(.bottom, 28)
+            if model.liveOn { LiveSession(entries: model.currentEntries) }
+        }
+    }
+}
+
+/// The session Live started: a box that fills as you talk.
+private struct LiveSession: View {
+    let entries: [TranscriptEntry]
+    var body: some View {
+        Text("NEW SESSION")
+            .font(.system(size: 11.5, weight: .semibold)).kerning(0.8)
+            .foregroundStyle(Palette.secondary)
+            .padding(.leading, 4).padding(.bottom, 8)
+        MainCard {
+            if entries.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Live dictate is on").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Palette.rowTitle)
+                    Text("Double-tap your earbuds to talk. What you say appears here.")
+                        .font(.system(size: 13)).foregroundStyle(Palette.secondary)
                 }
-                Rectangle().fill(Ink.line).frame(height: 1)
-                MainRow(title: "Shortcut", detail: "Press Control and Option together twice to turn it on or off.") { EmptyView() }
-                Rectangle().fill(Ink.line).frame(height: 1)
-                MainRow(title: "Talk", detail: "Double-tap your earbuds, or press the wired earphone button. Tap again to stop.") { EmptyView() }
+                .padding(.horizontal, 18).padding(.vertical, 16)
+            } else {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    if index > 0 { Rectangle().fill(Ink.line).frame(height: 1) }
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        Text(entry.date.formatted(date: .omitted, time: .shortened))
+                            .font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                            .frame(width: 64, alignment: .leading)
+                        Text(entry.text)
+                            .font(.system(size: 14.5)).foregroundStyle(Palette.answerText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, 18).padding(.vertical, 14)
+                }
             }
         }
     }
 }
 
-private struct PageTitle: View {
-    let title: String
-    let intro: String
+/// A keyboard key, drawn like the one on the keyboard.
+private struct KeyCap: View {
+    let label: String
     var body: some View {
-        Text(title).font(.system(size: 26, weight: .bold)).foregroundStyle(Palette.rowTitle).padding(.bottom, 8)
-        Text(intro).font(.system(size: 14)).foregroundStyle(Palette.secondary)
-            .fixedSize(horizontal: false, vertical: true).padding(.bottom, 26)
+        Text(label)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Palette.rowTitle)
+            .padding(.horizontal, 12)
+            .frame(minWidth: 64, minHeight: 32)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Ink.control))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 0, y: 2)
     }
 }
 
-private struct MainRow<Control: View>: View {
-    let title: String
-    let detail: String
-    @ViewBuilder var control: Control
-    var body: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Palette.rowTitle)
-                Text(detail).font(.system(size: 13)).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            control
-        }
-        .padding(.horizontal, 20).padding(.vertical, 16)
-    }
-}
+
 
 
 /// A page's scrolling column: left-aligned, capped width, clear of the toolbar band.
