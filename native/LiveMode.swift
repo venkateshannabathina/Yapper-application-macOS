@@ -78,15 +78,26 @@ struct DoublePress {
 /// The hold shortcut (Fn) has two meanings: hold it to talk, or double-tap it for Hands-free.
 /// Holding starts right away, with no added delay; a press shorter than `tapLength` is a tap, and
 /// a second press within `window` of a tap makes it a double tap.
+/// Fn (or whatever the hold shortcut is): hold it to talk, or tap it and let go for Hands-free.
+/// A tap starts Hands-free at once, so there is nothing to hold; the next press stops it. A second
+/// tap right after the first (the old double tap) is part of the same gesture and changes nothing.
+/// A press with another key in it (Fn-Delete, Fn-arrow…) is a keyboard shortcut, not dictation.
 struct HoldTaps {
-    /// Shorter than this, a press is a tap: nothing can be said in it, so its recording is dropped.
+    enum Release: Equatable { case held, tap, chord }
+    /// Shorter than this, a press is a tap.
     var tapLength: TimeInterval = 0.3
+    /// A press this soon after a tap is that tap's second half.
     var window: TimeInterval = 0.4
+    /// A press with another key in it is dropped, unless it was held this long (real dictation
+    /// that a stray key brushed against).
+    var chordGrace: TimeInterval = 1.5
     private var down: TimeInterval?
     private var lastTap: TimeInterval?
+    private var chord = false
 
-    /// The key went down. True when this press completes a double tap.
+    /// The key went down. True when it is the second press of a double tap.
     mutating func pressed(at time: TimeInterval) -> Bool {
+        chord = false
         if let lastTap, time - lastTap <= window {
             self.lastTap = nil; down = nil
             return true
@@ -94,12 +105,16 @@ struct HoldTaps {
         lastTap = nil; down = time
         return false
     }
-    /// The key came up. True when that press was a tap.
-    mutating func released(at time: TimeInterval) -> Bool {
-        guard let down else { return false }
+    /// Another key went down while this one was held.
+    mutating func chorded() { if down != nil { chord = true } }
+    /// The key came up: a hold to stop, a tap that starts Hands-free, or a keyboard shortcut.
+    mutating func released(at time: TimeInterval) -> Release {
+        guard let down else { return .held }
         self.down = nil
-        guard time - down < tapLength else { return false }
+        let length = time - down
+        if chord { chord = false; return length < chordGrace ? .chord : .held }
+        guard length < tapLength else { return .held }
         lastTap = time
-        return true
+        return .tap
     }
 }

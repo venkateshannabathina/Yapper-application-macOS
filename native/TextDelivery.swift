@@ -6,7 +6,8 @@ import os
 /// User-initiated insertion only. No field text, window titles, or credentials are read.
 enum TextDelivery {
     /// The app holding macOS Secure Input (a focused password field, often left on by a
-    /// browser), which stops Yapper from typing anywhere. Nil when Secure Input is off.
+    /// browser). Secure Input hides keystrokes from other apps but doesn't stop a paste, so this
+    /// only names the likely culprit when a paste wasn't taken. Nil when Secure Input is off.
     static func secureInputHolder() -> String? {
         guard IsSecureEventInputEnabled() else { return nil }
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
@@ -91,7 +92,9 @@ enum TextDelivery {
     }
 
     static func capture(requestElectronAX: Bool = true) -> Target? {
-        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+        // Secure Input is not checked here: it hides keystrokes, but a paste still lands. Only
+        // a focused password field itself is refused (`classify`).
+        guard AXIsProcessTrusted(),
               let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
         let root = AXUIElementCreateApplication(app.processIdentifier)
@@ -118,8 +121,7 @@ enum TextDelivery {
         // Electron's documented accessibility-support request. Existing user
         // permission is required; never request it on a known secure field.
         if requestElectronAX, electron, (field == nil || initial?.kind == .opaque),
-           NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
-           !IsSecureEventInputEnabled() {
+           NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
             _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
             field = focusedElement(root, pid: app.processIdentifier)
             return inspect(field)
@@ -175,14 +177,28 @@ enum TextDelivery {
         return abs(a.minX-b.minX)<3 && abs(a.width-b.width)<3 &&
             (abs(a.minY-b.minY)<3 || abs(a.maxY-b.maxY)<3)
     }
-    /// Lock on activation and reconcile at release. Never retarget a known field.
+    /// The text goes where the cursor is when you let go, as you'd expect from typing: clicking
+    /// into another field (or app) while talking moves it there. If the accessibility query
+    /// fails at that moment (Chrome and Electron are sometimes slow), the field from the start
+    /// stands in, as long as its app is still in front.
     static func atRelease(_ start: Target?) -> Target? {
-        guard let start, let current = capture(), sameDestination(start, current, compareSelection: true) else { return nil }
-        return current
+        if let current = capture() { return current }
+        guard let start, NSWorkspace.shared.frontmostApplication?.processIdentifier == start.pid,
+              !secureFieldFocused(start.pid) else { return nil }
+        return start
     }
+    /// Between letting go and the paste (while the words are transcribed): same app, same window,
+    /// same field. The caret may move; a different field or a password field stops it.
     private static func stillFocused(_ t: Target) -> Bool {
-        guard let current = capture(requestElectronAX: false) else { return false }
-        return sameDestination(t, current, compareSelection: true)
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == t.pid else { return false }
+        guard let current = capture(requestElectronAX: false) else { return t.kind == .opaque && !secureFieldFocused(t.pid) }
+        return sameDestination(t, current, compareSelection: false)
+    }
+    private static func secureFieldFocused(_ pid: pid_t) -> Bool {
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.22)
+        guard let field = element(root, kAXFocusedUIElementAttribute) else { return false }
+        return (attribute(field, kAXSubroleAttribute) as? String) == kAXSecureTextFieldSubrole
     }
 
     /// `commandReturn`: submit with ⌘ Return instead of Return (Settings → Modes → Send with).
@@ -197,6 +213,10 @@ enum TextDelivery {
         let flags = CGEventSource.flagsState(.combinedSessionState)
         return flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]).isEmpty
     }
+    /// Pastes with ⌘V, offering the text as a promise rather than writing it up front: the
+    /// clipboard only hands it over when the app actually pastes. That request is the proof the
+    /// text landed, in every kind of app, without reading anything back from the field. With no
+    /// request in time, the paste was blocked or lost, and the words are left on the clipboard.
     private static func paste(_ text: String, target: Target, submit: Bool, commandReturn: Bool, deadline: Date, completion: @escaping (Result) -> Void) {
         guard stillFocused(target), Date() < deadline, CGPreflightPostEventAccess() else { completion(.unavailable); return }
         // Don't overwrite an earlier in-flight paste. Serialize clipboard leases.
@@ -206,24 +226,48 @@ enum TextDelivery {
             return
         }
         let board = NSPasteboard.general
-        guard let snapshot = ClipboardSnapshot(board), stillFocused(target), board.changeCount == snapshot.changeCount,
-              let source = CGEventSource(stateID: .privateState),
-              let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { completion(.unavailable); return }
+        guard let snapshot = ClipboardSnapshot(board), board.changeCount == snapshot.changeCount else { completion(.unavailable); return }
+        let pending = PasteLease(snapshot: snapshot, text: text, target: target)
+        let item = NSPasteboardItem()
+        guard item.setDataProvider(pending, forTypes: [.string]) else { completion(.unavailable); return }
+        // Clipboard managers skip transient items, so they don't fetch the promise themselves.
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType"))
         board.clearContents()
-        guard board.setString(text, forType: .string) else { snapshot.restore(board); completion(.unavailable); return }
-        let own = board.changeCount
-        guard stillFocused(target) else { if board.changeCount == own { snapshot.restore(board) }; completion(.unavailable); return }
-        down.flags = .maskCommand; up.flags = .maskCommand
-        let pending = PasteLease(snapshot: snapshot, ownChange: own, target: target)
+        guard board.writeObjects([item]) else { snapshot.restore(board); completion(.unavailable); return }
+        pending.ownChange = board.changeCount
         lease = pending
-        // Exactly one paste pair to the captured foreground process.
-        down.postToPid(target.pid); up.postToPid(target.pid)
+        pending.onTaken = {
+            log.info("Paste taken by the app")
+            // Give the app a moment to finish with the clipboard before putting yours back.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { finish(pending, restore: true) }
+            if submit { submitAfterPaste(pending, commandReturn: commandReturn, completion: completion) }
+            else { completion(.confirmed) }
+        }
+        guard sendPaste(to: target.pid) else { finish(pending, restore: true); completion(.unavailable); return }
         log.info("Paste dispatched; auto-submit requested: \(submit)")
-        poll(pending)
-        // Dispatch does not prove that the renderer processed the event yet.
-        if submit {submitAfterPaste(pending, commandReturn: commandReturn, completion: completion)}
-        else {completion(.dispatched)}
+        DispatchQueue.main.asyncAfter(deadline: .now() + pasteWait) {
+            guard !pending.taken else { return }
+            pending.onTaken = nil
+            // Keep the words (not the promise) on the clipboard: ⌘V works by hand, and if the app
+            // was only slow, its paste still gets the right text.
+            if lease === pending { lease = nil }
+            if board.changeCount == pending.ownChange { board.clearContents(); board.setString(text, forType: .string) }
+            log.notice("Paste not taken within \(pasteWait)s; text left on the clipboard")
+            completion(.unavailable)
+        }
+    }
+    /// How long an app gets to take the paste before Yapper says it didn't land.
+    static let pasteWait: TimeInterval = 2.5
+
+    private static func sendPaste(to pid: pid_t) -> Bool {
+        guard let source = CGEventSource(stateID: .privateState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { return false }
+        down.flags = .maskCommand; up.flags = .maskCommand
+        // Exactly one paste pair to the captured foreground process.
+        down.postToPid(pid); up.postToPid(pid)
+        return true
     }
 
     /// Give the editor time to process Paste, then recheck the original target.
@@ -271,20 +315,6 @@ enum TextDelivery {
         }
     }
 
-    private static func poll(_ pending: PasteLease) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            guard lease === pending else { return }
-            if NSPasteboard.general.changeCount != pending.ownChange { finish(pending, restore: false); return }
-            if let original = pending.target.selection, let now = capture(requestElectronAX: false),
-               sameDestination(pending.target, now, compareSelection: false), let after = now.selection,
-               original.location != after.location || original.length != after.length {
-                pending.confirmed=true
-                log.info("Paste confirmed by selection change"); finish(pending, restore: true); return
-            }
-            if Date().timeIntervalSince(pending.started) >= maximumClipboardHold { finish(pending, restore: true); return }
-            poll(pending)
-        }
-    }
     private static func finish(_ pending: PasteLease, restore: Bool) {
         guard lease === pending else { return }
         lease = nil
@@ -293,13 +323,26 @@ enum TextDelivery {
     }
     static func restorePendingClipboard() { if let pending = lease { finish(pending, restore: true) } }
 
-    private final class PasteLease {
+    /// One paste: the clipboard it borrowed, and the promise of the text.
+    private final class PasteLease: NSObject, NSPasteboardItemDataProvider {
         let snapshot: ClipboardSnapshot
-        let ownChange: Int
+        let text: String
         let target: Target
+        var ownChange = 0
         let started = Date()
-        var confirmed = false
-        init(snapshot: ClipboardSnapshot, ownChange: Int, target: Target) { self.snapshot = snapshot; self.ownChange = ownChange; self.target = target }
+        private(set) var taken = false
+        var confirmed: Bool { taken }
+        var onTaken: (() -> Void)?
+        init(snapshot: ClipboardSnapshot, text: String, target: Target) { self.snapshot = snapshot; self.text = text; self.target = target }
+        // The pasting app asked for the text.
+        func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+            item.setString(text, forType: type)
+            guard !taken else { return }
+            taken = true
+            let done = onTaken; onTaken = nil
+            DispatchQueue.main.async { done?() }
+        }
+        func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {}
     }
 }
 

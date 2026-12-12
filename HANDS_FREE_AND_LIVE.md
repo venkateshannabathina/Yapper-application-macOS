@@ -6,7 +6,7 @@ Yapper has three ways to dictate: hold Fn, Hands-free, and Live dictate ("Live" 
 |---|---|---|---|
 | When to use it | A quick line | A long prompt at the desk | Away from the screen |
 | Needs | — | — | Earphones as the sound output (Bluetooth, the headphone jack, or USB) |
-| Start | Hold Fn | Double-tap Fn, press the hands-free shortcut once, or click the pill | Double-tap the earbuds, or press the wired earphone button (once Live is on) |
+| Start | Hold Fn | Tap Fn and let go (a double tap works too), press the hands-free shortcut once, or click the pill | Double-tap the earbuds, or press the wired earphone button (once Live is on) |
 | Stop | Release | Press Fn or the shortcut again, or click the pill's ✓ | 2 s of quiet on the earbuds' mic; otherwise tap or press again |
 | Cancel | Esc | Esc, or the bar's ✕ | Esc, or the bar's ✕ |
 | Delivery | Paste | Paste, no Return | Paste, then Return (Settings → Modes → Send automatically / Send with) |
@@ -17,10 +17,12 @@ Yapper has three ways to dictate: hold Fn, Hands-free, and Live dictate ("Live" 
 
 Live reads answers aloud. Through speakers the microphone would hear them, so it needs earphones.
 
-## Fn: hold or double-tap
+## Fn: hold or tap
 
-- **Hold Fn** to talk, as before; it starts at once, with no added delay.
-- **Double-tap Fn** (two presses within 0.4 s, the first shorter than 0.3 s) to start Hands-free. The first tap's split-second recording is dropped. Press Fn once more to stop.
+- **Hold Fn** to talk, as before; it starts at once, with no added delay. Let go to paste.
+- **Tap Fn** (shorter than 0.3 s) and let go: the recording keeps going as Hands-free, so nothing has to be held. Press Fn again to stop and paste. A quick second tap (the old double tap) is part of the same gesture.
+- A press with another key in it (Fn-Delete, Fn-arrow, an F-key) is a keyboard shortcut: its recording is dropped, unless Fn was held 1.5 s or more.
+- Fn is read two ways at once: macOS's key events and the keyboard hardware itself (`FnKeyReader` in `native/FnKey.swift`, under Input Monitoring). The hardware still reports Fn while an app holds Secure Input or another app's event tap swallows it; `FnSources` merges the two into one press.
 - This works for whatever the hold shortcut is (`HoldTaps` in `native/LiveMode.swift`).
 - If macOS is set to do something when 🌐 is pressed (System Settings → Keyboard → "Press 🌐 key to", or a Dictation shortcut of "Press 🌐 twice"), macOS reacts to the taps too. Set it to **Do Nothing**.
 

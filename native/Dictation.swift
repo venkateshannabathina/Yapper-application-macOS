@@ -43,7 +43,7 @@ final class Dictation: NSObject {
     private var earphoneWatch: Timer?
     private var earphonesMissing = 0
     private var doublePress = DoublePress()
-    /// Fn taps: double-tap the hold shortcut for Hands-free.
+    /// Fn: hold to talk, tap for Hands-free (see HoldTaps).
     private var holdTaps = HoldTaps()
     /// The earphones Live turned on with, to name them if they disconnect.
     private var liveDevice: AudioOutput?
@@ -119,6 +119,7 @@ final class Dictation: NSObject {
         router.onToggle={ [weak self] in self?.handsFreeShortcut() }
         router.onCancel={ [weak self] in self?.cancel() }
         router.onRecover={ [weak self] in self?.pasteLastTranscript() }
+        router.onChord={ [weak self] in self?.holdTaps.chorded() }
         return router
     }()
 
@@ -179,25 +180,41 @@ final class Dictation: NSObject {
         else if trigger == .headset {stop()}
     }
 
-    /// The hold shortcut (Fn) went down. Held, it dictates; double-tapped, it starts Hands-free;
-    /// pressed during Hands-free, it stops it. True when this press is a hold (its release stops it).
+    /// The hold shortcut (Fn) went down. Held, it dictates; tapped, it starts Hands-free; pressed
+    /// during Hands-free, it stops it. True when this press is a hold (its release stops it).
     private func holdDown() -> Bool {
         let busy = phase == .requesting || phase == .recording
+        // The second tap of a double tap: the first already started Hands-free.
+        if holdTaps.pressed(at: ProcessInfo.processInfo.systemUptime), busy, trigger == .handsFree { return false }
         if busy && (trigger == .handsFree || trigger == .button) { stop(); return false }
         guard phase == .idle else {
             // Still transcribing or pasting the last dictation: say so rather than ignore the key.
             if phase == .processing || phase == .delivering { recordingBar.flash("Still finishing the last one", restoring: true) }
             return false
         }
-        if holdTaps.pressed(at: ProcessInfo.processInfo.systemUptime) { begin(.handsFree); return false }
         begin(.hold)
         return true
     }
     private func holdUp() {
         guard trigger == .hold else { return }
-        // A tap is the first half of a double tap (or a slip): drop it rather than paste nothing.
-        if holdTaps.released(at: ProcessInfo.processInfo.systemUptime), phase == .requesting || phase == .recording { discard() }
-        else { stop() }
+        let live = phase == .requesting || phase == .recording
+        switch holdTaps.released(at: ProcessInfo.processInfo.systemUptime) {
+        case .tap where live: continueHandsFree()
+        case .chord where live: discard()
+        default: stop()
+        }
+    }
+    /// A tap: the recording the press began keeps going as Hands-free, so nothing has to be held.
+    /// Press the key again (or click the pill's ✓) to stop.
+    private func continueHandsFree() {
+        trigger = .handsFree
+        log.notice("Fn tapped: Hands-free")
+        if phase == .recording {
+            showHUD("Listening")
+            if handsFreeSilence > 0 { watchForSilence(generation, quiet: handsFreeSilence, giveUp: nil) }
+        } else {
+            recordingBar.show(.starting(handsFree: true))
+        }
     }
 
     /// The pill's body, and one press of the hands-free shortcut.
@@ -377,9 +394,6 @@ final class Dictation: NSObject {
         phase = .recording
         showHUD("Listening")
         onState("recording", "Listening…")
-        // Typing is blocked right now (a password field holds Secure Input): say so before you
-        // speak. The words are still kept and copied when the recording ends.
-        if let holder = TextDelivery.secureInputHolder() { recordingBar.flash("Blocked by \(holder)", for: 2.2, restoring: true) }
         // Live on the earbuds' own mic ends itself after 2 s of quiet: with that mic on, a second
         // double-tap would go to Siri. Hands-free can stop itself too, if set in Settings.
         if mode == .live && device.isBluetooth { watchForSilence(id, quiet: 2, giveUp: 10) }

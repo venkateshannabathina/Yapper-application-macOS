@@ -479,6 +479,10 @@ final class GlobalShortcutRouter {
     private var modifierBindings=[UInt32:Set<UInt32>]()
     private var modifierState=ShortcutModifierState()
     private let headset=HeadsetButtonMonitor()
+    /// Fn read from the keyboard hardware, so it still works under Secure Input or when another
+    /// app's event tap swallows it (see FnKeyReader).
+    private let fnReader=FnKeyReader()
+    private var fnSources=FnSources()
     /// The wired earphone button is claimed only while Live is on; otherwise it controls music.
     private var headsetEnabled=false
     private var escape:EventHotKeyRef?
@@ -494,9 +498,13 @@ final class GlobalShortcutRouter {
     private static let recoverID:UInt32=4
     var onHoldDown:()->Bool={false};var onHoldUp:()->Void={};var onToggle:()->Void={};var onCancel:()->Void={}
     var onRecover:()->Void={}
+    /// Another key went down while Fn was held (Fn-Delete, Fn-arrow, an F-key…): not dictation.
+    var onChord:()->Void={}
     /// The wired earphone button was pressed (Live: press to start, press again to stop).
     var onHeadsetPress:()->Void={}
     init(){
+        fnReader.onFn={[weak self] down in self?.fn(down,hardware:true)}
+        fnReader.onOtherKey={[weak self] in self?.otherKey()}
         headset.onDown={[weak self] in
             guard let self,!self.suspended,self.headsetEnabled,self.activeHold==nil else{return}
             self.onHeadsetPress()
@@ -515,10 +523,12 @@ final class GlobalShortcutRouter {
     func recover(){
         syncModifiers()
         if let modifierGlobal{NSEvent.removeMonitor(modifierGlobal);self.modifierGlobal=nil}
+        fnReader.stop()
         refreshPermissions()
     }
     /// Lets go of held modifier shortcuts whose keys macOS says are up.
     func syncModifiers(flags:NSEvent.ModifierFlags=NSEvent.ModifierFlags(rawValue:UInt(CGEventSource.flagsState(.combinedSessionState).rawValue))){
+        if !flags.contains(.function) {fnSources.reset()}
         guard modifierState.sync(flags:flags) else{return}
         for (id,keys) in modifierBindings where pressed.contains(id) && keys != modifierState.pressed {
             receive(id,down:false)
@@ -576,6 +586,7 @@ final class GlobalShortcutRouter {
     func refreshPermissions(){
         if !suspended,headsetEnabled,CGPreflightPostEventAccess() {headset.start()} else {headset.stop()}
         guard !suspended,!modifierBindings.isEmpty else {removeModifierMonitoring();return}
+        if modifierBindings.values.contains(where:{$0.contains(UInt32(kVK_Function))}) {fnReader.start()} else {fnReader.stop()}
         if modifierLocal==nil {
             modifierLocal=NSEvent.addLocalMonitorForEvents(matching:.flagsChanged){[weak self] event in
                 self?.receiveModifier(event);return event
@@ -586,11 +597,26 @@ final class GlobalShortcutRouter {
             return
         }
         if modifierGlobal==nil {
-            modifierGlobal=NSEvent.addGlobalMonitorForEvents(matching:.flagsChanged){[weak self] event in self?.receiveModifier(event)}
+            modifierGlobal=NSEvent.addGlobalMonitorForEvents(matching:[.flagsChanged,.keyDown]){[weak self] event in
+                if event.type == .keyDown {self?.otherKey()} else {self?.receiveModifier(event)}
+            }
         }
     }
     private func receiveModifier(_ event:NSEvent){
+        if event.keyCode==UInt16(kVK_Function) {fn(event.modifierFlags.contains(.function),hardware:false);return}
         handleModifier(code:UInt32(event.keyCode),flags:event.modifierFlags)
+    }
+    /// Fn from either source; the second report of the same press is dropped.
+    private func fn(_ down:Bool,hardware:Bool){
+        guard !suspended,fnSources.report(down:down,hardware:hardware,at:ProcessInfo.processInfo.systemUptime) else{return}
+        var flags=NSEvent.modifierFlags
+        if down {flags.insert(.function)} else {flags.remove(.function)}
+        handleModifier(code:UInt32(kVK_Function),flags:flags)
+    }
+    private func otherKey(){
+        // Only a modifier-only hold (Fn, Right Option…): a held key shortcut's own key is not a chord.
+        guard !suspended,activeHold.map({modifierBindings[$0] != nil}) ?? fnSources.down else{return}
+        onChord()
     }
     func handleModifier(code:UInt32,flags:NSEvent.ModifierFlags){
         guard !suspended else{return}
@@ -646,6 +672,7 @@ final class GlobalShortcutRouter {
         }
     }
     private func removeModifierMonitoring(){
+        fnReader.stop();fnSources.reset()
         if let modifierGlobal{NSEvent.removeMonitor(modifierGlobal)}
         if let modifierLocal{NSEvent.removeMonitor(modifierLocal)}
         modifierGlobal=nil;modifierLocal=nil;releaseModifiers()

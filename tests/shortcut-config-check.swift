@@ -26,6 +26,23 @@ import Carbon
         let configured=ShortcutConfiguration(hold:[.fn,rightAlt,.controlSpace],handsFree:[rightCtrl])
         assert(configured.validationError==nil && ShortcutConfiguration(settings:["shortcuts":configured.json])==configured)
 
+        // Fn from the keyboard hardware and from macOS's events: one press, one release.
+        assert(FnKeyReader.isFn(page:0xFF,usage:3) && FnKeyReader.isFn(page:0xFF01,usage:3))
+        assert(!FnKeyReader.isFn(page:0x07,usage:3) && !FnKeyReader.isFn(page:0xFF,usage:4))
+        assert(FnKeyReader.isOtherKey(page:0x07,usage:0x2A))        // Delete
+        assert(!FnKeyReader.isOtherKey(page:0x07,usage:0xE3))       // Command comes through flags
+        assert(!FnKeyReader.isOtherKey(page:0x07,usage:0x01))       // roll-over error, not a key
+        var fnState=FnSources()
+        assert(fnState.report(down:true,hardware:true,at:1.000))    // hardware sees it first
+        assert(!fnState.report(down:true,hardware:false,at:1.004))  // macOS's copy of the press
+        assert(fnState.report(down:false,hardware:true,at:1.080))   // a quick tap's release
+        assert(!fnState.report(down:true,hardware:false,at:1.090))  // macOS's late press: an echo
+        assert(!fnState.report(down:false,hardware:false,at:1.095))
+        assert(fnState.report(down:true,hardware:false,at:2.0))     // only macOS hears this one
+        assert(fnState.report(down:false,hardware:false,at:2.5))
+        assert(fnState.report(down:true,hardware:true,at:3.0)); fnState.reset()
+        assert(!fnState.down && fnState.report(down:true,hardware:false,at:3.01))  // after a reset
+
         // An external keyboard may deliver the same aggregate flag without
         // the optional side-specific bits. Test both formats.
         let right=UInt32(kVK_RightOption), left=UInt32(kVK_Option)
