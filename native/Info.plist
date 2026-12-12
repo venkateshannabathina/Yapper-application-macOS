@@ -15,7 +15,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.8</string>
+	<string>0.9</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -28,7 +28,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>12</string>
+	<string>13</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>
@@ -39,18 +39,12 @@
 	<string>Transcribe your dictation using Apple Speech. Some languages require Apple’s online service.</string>
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
-	<key>SUScheduledCheckInterval</key>
-	<integer>14400</integer>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
-	<key>YapperFeedbackEmail</key>
-	<string></string>
-	<key>YapperSupabaseURL</key>
-	<string>https://dzbahimlqjybhidhmrzt.supabase.co</string>
-	<key>YapperSupabaseKey</key>
-	<string>sb_publishable_9SMAdZ8gMq3Zef3cdyXI5A_ltCvqRkR</string>
 	<key>SUPublicEDKey</key>
 	<string>1rq0o2fSn3srng6XYOnfq/VIxIel0lcHMK1ikqTa+0M=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>14400</integer>
 	<key>YapperAuthAuthorizeURL</key>
 	<string>https://yapper.us.auth0.com/authorize</string>
 	<key>YapperAuthClientID</key>
@@ -59,5 +53,11 @@
 	<string>https://yapper.us.auth0.com/oauth/token</string>
 	<key>YapperAuthUserInfoURL</key>
 	<string>https://yapper.us.auth0.com/userinfo</string>
+	<key>YapperFeedbackEmail</key>
+	<string></string>
+	<key>YapperSupabaseKey</key>
+	<string>sb_publishable_9SMAdZ8gMq3Zef3cdyXI5A_ltCvqRkR</string>
+	<key>YapperSupabaseURL</key>
+	<string>https://dzbahimlqjybhidhmrzt.supabase.co</string>
 </dict>
 </plist>
