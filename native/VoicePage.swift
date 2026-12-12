@@ -127,7 +127,7 @@ private struct ReadingVoiceBox: View {
         }
         .padding(.horizontal, 12)
         .background(Ink.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.black.opacity(0.05), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.04), lineWidth: 1))
     }
 
     // MARK: Voice

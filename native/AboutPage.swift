@@ -140,7 +140,7 @@ private struct FeedbackSheet: View {
         .padding(26)
         .frame(width: 480)
         .background(Ink.page)
-        .preferredColorScheme(.light)
+        .preferredColorScheme(.dark)
         .onAppear { focused = true }
         .onDisappear { mic.stop() }
         // Words appear in the box as they're heard, after whatever was typed before.
