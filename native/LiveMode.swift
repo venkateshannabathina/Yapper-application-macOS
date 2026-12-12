@@ -78,10 +78,8 @@ struct DoublePress {
 /// The hold shortcut (Fn) has two meanings: hold it to talk, or double-tap it for Hands-free.
 /// Holding starts right away, with no added delay; a press shorter than `tapLength` is a tap, and
 /// a second press within `window` of a tap makes it a double tap.
-/// Fn (or whatever the hold shortcut is): hold it to talk, or tap it and let go for Hands-free.
-/// A tap starts Hands-free at once, so there is nothing to hold; the next press stops it. A second
-/// tap right after the first (the old double tap) is part of the same gesture and changes nothing.
-/// A press with another key in it (Fn-Delete, Fn-arrow…) is a keyboard shortcut, not dictation.
+/// Fn (or whatever the hold shortcut is): hold it to talk; double-tap it for Hands-free. A press
+/// with another key in it (Fn-Delete, Fn-arrow…) is a keyboard shortcut, not dictation.
 struct HoldTaps {
     enum Release: Equatable { case held, tap, chord }
     /// Shorter than this, a press is a tap.
@@ -107,7 +105,7 @@ struct HoldTaps {
     }
     /// Another key went down while this one was held.
     mutating func chorded() { if down != nil { chord = true } }
-    /// The key came up: a hold to stop, a tap that starts Hands-free, or a keyboard shortcut.
+    /// The key came up: a hold to stop, a tap (maybe the first of a double tap), or a shortcut.
     mutating func released(at time: TimeInterval) -> Release {
         guard let down else { return .held }
         self.down = nil

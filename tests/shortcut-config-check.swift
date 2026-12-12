@@ -43,6 +43,24 @@ import Carbon
         assert(fnState.report(down:true,hardware:true,at:3.0)); fnState.reset()
         assert(!fnState.down && fnState.report(down:true,hardware:false,at:3.01))  // after a reset
 
+        // Control-Option pressed twice quickly: Live dictate.
+        let lc=UInt32(kVK_Control), lo=UInt32(kVK_Option), rc=UInt32(kVK_RightControl), sh=UInt32(kVK_Shift)
+        var live=ModifierDoubleTap()
+        assert(!live.changed([lc],at:1.00) && !live.changed([lc,lo],at:1.02))
+        assert(!live.changed([lo],at:1.10) && !live.changed([],at:1.12))          // first press
+        assert(!live.changed([lo],at:1.30) && !live.changed([lo,rc],at:1.32))      // either side counts
+        assert(!live.changed([rc],at:1.40) && live.changed([],at:1.42))            // second press: Live
+        assert(!live.changed([lc,lo],at:2.0) && !live.changed([],at:2.1))
+        assert(!live.changed([lc,lo],at:3.0) && !live.changed([],at:3.1))          // 0.9 s apart: no
+        assert(!live.changed([lc,lo],at:4.0) && !live.changed([],at:4.1))
+        live.spoil()                                                                // a key typed between
+        assert(!live.changed([lc,lo],at:4.3) && !live.changed([],at:4.4))
+        assert(!live.changed([lc,lo],at:5.0) && !live.changed([lc,lo,sh],at:5.05)) // a third modifier
+        assert(!live.changed([],at:5.1) && !live.changed([lc,lo],at:5.3) && !live.changed([],at:5.4))
+        assert(!live.changed([lc,lo],at:6.0) && !live.changed([],at:6.8))          // held, not pressed
+        assert(!live.changed([lc,lo],at:7.0) && !live.changed([],at:7.1))
+        assert(!live.changed([lc,lo],at:7.3) && live.changed([],at:7.4))
+
         // An external keyboard may deliver the same aggregate flag without
         // the optional side-specific bits. Test both formats.
         let right=UInt32(kVK_RightOption), left=UInt32(kVK_Option)

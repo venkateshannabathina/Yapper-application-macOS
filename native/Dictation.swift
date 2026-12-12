@@ -43,7 +43,7 @@ final class Dictation: NSObject {
     private var earphoneWatch: Timer?
     private var earphonesMissing = 0
     private var doublePress = DoublePress()
-    /// Fn: hold to talk, tap for Hands-free (see HoldTaps).
+    /// Fn: hold to talk, double-tap for Hands-free (see HoldTaps).
     private var holdTaps = HoldTaps()
     /// The earphones Live turned on with, to name them if they disconnect.
     private var liveDevice: AudioOutput?
@@ -120,6 +120,7 @@ final class Dictation: NSObject {
         router.onCancel={ [weak self] in self?.cancel() }
         router.onRecover={ [weak self] in self?.pasteLastTranscript() }
         router.onChord={ [weak self] in self?.holdTaps.chorded() }
+        router.onLiveDoublePress={ [weak self] in self?.toggleLive() }
         return router
     }()
 
@@ -180,18 +181,17 @@ final class Dictation: NSObject {
         else if trigger == .headset {stop()}
     }
 
-    /// The hold shortcut (Fn) went down. Held, it dictates; tapped, it starts Hands-free; pressed
-    /// during Hands-free, it stops it. True when this press is a hold (its release stops it).
+    /// The hold shortcut (Fn) went down. Held, it dictates; double-tapped, it starts Hands-free;
+    /// pressed during Hands-free, it stops it. True when this press is a hold (its release stops it).
     private func holdDown() -> Bool {
         let busy = phase == .requesting || phase == .recording
-        // The second tap of a double tap: the first already started Hands-free.
-        if holdTaps.pressed(at: ProcessInfo.processInfo.systemUptime), busy, trigger == .handsFree { return false }
         if busy && (trigger == .handsFree || trigger == .button) { stop(); return false }
         guard phase == .idle else {
             // Still transcribing or pasting the last dictation: say so rather than ignore the key.
             if phase == .processing || phase == .delivering { recordingBar.flash("Still finishing the last one", restoring: true) }
             return false
         }
+        if holdTaps.pressed(at: ProcessInfo.processInfo.systemUptime) { begin(.handsFree); return false }
         begin(.hold)
         return true
     }
@@ -199,21 +199,10 @@ final class Dictation: NSObject {
         guard trigger == .hold else { return }
         let live = phase == .requesting || phase == .recording
         switch holdTaps.released(at: ProcessInfo.processInfo.systemUptime) {
-        case .tap where live: continueHandsFree()
-        case .chord where live: discard()
+        // A tap is the first half of a double tap (or a slip); Fn with another key is a keyboard
+        // shortcut. Either way its blip is dropped rather than pasting nothing.
+        case .tap where live, .chord where live: discard()
         default: stop()
-        }
-    }
-    /// A tap: the recording the press began keeps going as Hands-free, so nothing has to be held.
-    /// Press the key again (or click the pill's ✓) to stop.
-    private func continueHandsFree() {
-        trigger = .handsFree
-        log.notice("Fn tapped: Hands-free")
-        if phase == .recording {
-            showHUD("Listening")
-            if handsFreeSilence > 0 { watchForSilence(generation, quiet: handsFreeSilence, giveUp: nil) }
-        } else {
-            recordingBar.show(.starting(handsFree: true))
         }
     }
 

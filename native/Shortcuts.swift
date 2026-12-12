@@ -305,6 +305,43 @@ struct ShortcutModifierState {
     }
 }
 
+/// Control and Option pressed together and let go, twice in quick succession, with nothing else
+/// in between: Live dictate on or off. Left or right keys both count; a third modifier or any
+/// other key (Control-Option-arrow, a VoiceOver command…) makes it something else.
+struct ModifierDoubleTap {
+    var tapLength: TimeInterval = 0.4
+    var window: TimeInterval = 0.5
+    private var downAt: TimeInterval?
+    private var lastTap: TimeInterval?
+    private var spoiled = false
+    private static let families: [NSEvent.ModifierFlags] = [.control, .option]
+
+    private static func flags(_ pressed: Set<UInt32>) -> [NSEvent.ModifierFlags]? {
+        var seen: [NSEvent.ModifierFlags] = []
+        for code in pressed {
+            guard let key = ShortcutModifier.find(code), families.contains(key.flag) else { return nil }
+            if !seen.contains(key.flag) { seen.append(key.flag) }
+        }
+        return seen
+    }
+    /// The held modifiers changed. True when this completes a double press.
+    mutating func changed(_ pressed: Set<UInt32>, at time: TimeInterval) -> Bool {
+        guard let held = Self.flags(pressed) else { spoil(); return false }
+        if held.count == 2 {
+            if downAt == nil { downAt = time; spoiled = false }
+            return false
+        }
+        guard pressed.isEmpty, let down = downAt else { return false }
+        downAt = nil
+        guard !spoiled, time - down < tapLength else { lastTap = nil; return false }
+        if let lastTap, down - lastTap <= window { self.lastTap = nil; return true }
+        lastTap = time
+        return false
+    }
+    /// Another key or modifier joined in.
+    mutating func spoil() { spoiled = true; lastTap = nil }
+}
+
 /// A physical key plus Carbon modifier mask, or a set of standalone modifiers.
 struct ShortcutBinding: Hashable {
     let keyCode: UInt32
@@ -500,6 +537,9 @@ final class GlobalShortcutRouter {
     var onRecover:()->Void={}
     /// Another key went down while Fn was held (Fn-Delete, Fn-arrow, an F-key…): not dictation.
     var onChord:()->Void={}
+    /// Control-Option pressed twice quickly (see ModifierDoubleTap).
+    var onLiveDoublePress:()->Void={}
+    private var liveTap=ModifierDoubleTap()
     /// The wired earphone button was pressed (Live: press to start, press again to stop).
     var onHeadsetPress:()->Void={}
     init(){
@@ -614,6 +654,7 @@ final class GlobalShortcutRouter {
         handleModifier(code:UInt32(kVK_Function),flags:flags)
     }
     private func otherKey(){
+        liveTap.spoil()
         // Only a modifier-only hold (Fn, Right Option…): a held key shortcut's own key is not a chord.
         guard !suspended,activeHold.map({modifierBindings[$0] != nil}) ?? fnSources.down else{return}
         onChord()
@@ -627,6 +668,7 @@ final class GlobalShortcutRouter {
             for id in modifierBindings.keys where pressed.contains(id) {receive(id,down:false)}
         }
         guard let down=modifierState.update(code:code,flags:flags) else{return}
+        if liveTap.changed(modifierState.pressed,at:ProcessInfo.processInfo.systemUptime) {onLiveDoublePress()}
         // Release existing modifier shortcuts first. Never start a subset
         // merely because a larger combination is being released.
         for (id,keys) in modifierBindings where pressed.contains(id) && keys != modifierState.pressed {
