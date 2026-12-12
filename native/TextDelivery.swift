@@ -5,6 +5,15 @@ import os
 
 /// User-initiated insertion only. No field text, window titles, or credentials are read.
 enum TextDelivery {
+    /// The app holding macOS Secure Input (a focused password field, often left on by a
+    /// browser), which stops Yapper from typing anywhere. Nil when Secure Input is off.
+    static func secureInputHolder() -> String? {
+        guard IsSecureEventInputEnabled() else { return nil }
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        let pid = (session?["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value ?? 0
+        return NSRunningApplication(processIdentifier: pid)?.localizedName ?? "Another app"
+    }
+
     enum Result { case confirmed, dispatched, submissionSkipped, unavailable }
     enum FieldKind: Equatable { case editable, opaque, rejected }
     struct Target {

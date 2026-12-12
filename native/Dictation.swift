@@ -789,6 +789,9 @@ final class Dictation: NSObject {
 
     private func showRecovery(_ text: String) {
         guard !text.isEmpty, let screen = NSScreen.main else { return }
+        if let holder = TextDelivery.secureInputHolder() {
+            log.notice("Couldn't type: Secure Input is held by \(holder, privacy: .public)")
+        }
         recoveryText = text
         recordingBar.suppress(true)
         let size = NSSize(width: 340, height: 54)
@@ -801,8 +804,13 @@ final class Dictation: NSObject {
         let card = NSView(frame: NSRect(origin: .zero, size: size))
         card.wantsLayer = true; card.layer?.cornerRadius = 13
         card.layer?.backgroundColor = NSColor(white: 0.12, alpha: 0.97).cgColor
-        let label = NSTextField(labelWithString: "Could not insert at cursor")
-        label.toolTip = "Select a text field, then press Control–Command–V to paste your last transcript."
+        // A password field (often one a browser forgot to let go of) blocks typing everywhere;
+        // say who has it, since nothing else on screen explains why the words didn't appear.
+        let holder = TextDelivery.secureInputHolder()
+        let label = NSTextField(labelWithString: holder.map { "Blocked by \($0)" } ?? "Could not insert at cursor")
+        label.toolTip = holder.map { "A password field in \($0) has the keyboard, so macOS stops other apps from typing. Click out of it, or quit and reopen \($0)." }
+            ?? "Select a text field, then press Control–Command–V to paste your last transcript."
+        label.lineBreakMode = .byTruncatingTail
         label.font = .systemFont(ofSize: 13, weight: .medium); label.textColor = .white
         label.frame = NSRect(x: 14, y: 17, width: 191, height: 20)
         card.addSubview(label)
