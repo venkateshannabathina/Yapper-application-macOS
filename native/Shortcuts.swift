@@ -287,17 +287,32 @@ struct ShortcutModifierState {
     mutating func clear(){pressed.removeAll()}
 }
 
-/// A physical key plus Carbon modifier mask, or a set of standalone modifiers.
+/// A physical key plus Carbon modifier mask, a set of standalone modifiers, or an extra mouse
+/// button (middle, back, forward and other side buttons) with optional modifiers.
 struct ShortcutBinding: Hashable {
     let keyCode: UInt32
     let modifiers: UInt32
     let isFn: Bool
     let keyName: String
     let modifierKeys: [UInt32]
+    /// AppKit/CoreGraphics button number: 2 is the middle button, 3 and 4 the usual side buttons.
+    /// Left (0) and right (1) are never allowed. nil for keyboard shortcuts.
+    let mouseButton: Int?
     var physicalModifiers: [UInt32] { isFn ? [UInt32(kVK_Function)]:modifierKeys }
     var isModifierOnly: Bool { !physicalModifiers.isEmpty }
+    var isMouse: Bool { mouseButton != nil }
+    static let mouseButtons=2...31
+    static func mouseName(_ button:Int)->String {
+        switch button {
+        case 2: return "Middle Click"
+        case 3: return "Mouse Back"
+        case 4: return "Mouse Forward"
+        default: return "Mouse \(button+1)"
+        }
+    }
     var identity: String {
         if isFn{return "fn"}
+        if let mouseButton{return "mouse:\(mouseButton):\(modifiers)"}
         if isModifierOnly{return "mods:"+physicalModifiers.map(String.init).joined(separator:",")}
         return "\(keyCode):\(modifiers)"
     }
@@ -311,16 +326,21 @@ struct ShortcutBinding: Hashable {
     var json: [String:Any] {
         var value:[String:Any]=["keyCode":Int(keyCode),"modifiers":Int(modifiers),"fn":isFn,"name":keyName]
         if !modifierKeys.isEmpty {value["modifierKeys"]=modifierKeys.map(Int.init)}
+        if let mouseButton {value["mouseButton"]=mouseButton}
         return value
     }
-    init(keyCode:UInt32,modifiers:UInt32,name:String,isFn:Bool=false,modifierKeys:[UInt32]=[]){
-        self.keyCode=keyCode;self.modifiers=modifiers;self.keyName=name;self.isFn=isFn;self.modifierKeys=modifierKeys.sorted()
+    init(keyCode:UInt32,modifiers:UInt32,name:String,isFn:Bool=false,modifierKeys:[UInt32]=[],mouseButton:Int?=nil){
+        self.keyCode=keyCode;self.modifiers=modifiers;self.keyName=name;self.isFn=isFn;self.modifierKeys=modifierKeys.sorted();self.mouseButton=mouseButton
+    }
+    static func mouse(_ button:Int,modifiers:UInt32=0)->ShortcutBinding {
+        ShortcutBinding(keyCode:0,modifiers:modifiers,name:mouseName(button),mouseButton:button)
     }
     init?(_ raw:[String:Any]){
         guard let code=raw["keyCode"] as? Int,let mods=raw["modifiers"] as? Int,let name=raw["name"] as? String,code>=0,code<=127,mods>=0,mods<=65535,!name.isEmpty else{return nil}
         let keys=raw["modifierKeys"] as? [Int] ?? []
         guard keys.allSatisfy({(0...127).contains($0)}) else{return nil}
-        self.init(keyCode:UInt32(code),modifiers:UInt32(mods),name:name,isFn:raw["fn"] as? Bool ?? false,modifierKeys:keys.map(UInt32.init))
+        let button=raw["mouseButton"] as? Int
+        self.init(keyCode:UInt32(code),modifiers:UInt32(mods),name:name,isFn:raw["fn"] as? Bool ?? false,modifierKeys:keys.map(UInt32.init),mouseButton:button)
         guard validationError==nil else{return nil}
     }
     static let fn=ShortcutBinding(keyCode:UInt32(kVK_Function),modifiers:0,name:"fn",isFn:true)
@@ -334,7 +354,21 @@ struct ShortcutBinding: Hashable {
     static let rightControl=modifierOnly([UInt32(kVK_RightControl)])!
     static let controlSpace=ShortcutBinding(keyCode:UInt32(kVK_Space),modifiers:UInt32(controlKey),name:"Space")
 
+    /// Keys used for typing: one of these alone would steal it from every app, so it needs
+    /// Control, Option or Command. Every other key (F1–F20, keypad, Insert/Help, Home, End,
+    /// Page Up/Down, Forward Delete, the PC Menu key, extra keys on external keyboards) may be
+    /// used on its own.
+    static func isTypingKey(_ code:UInt32)->Bool {
+        code<=51 || code==UInt32(kVK_Escape) || code==UInt32(kVK_JIS_Yen) || code==UInt32(kVK_JIS_Underscore) || (UInt32(kVK_LeftArrow)...UInt32(kVK_UpArrow)).contains(code)
+    }
+
     var validationError:String? {
+        if let mouseButton {
+            if !Self.mouseButtons.contains(mouseButton){return "Use the middle button or a side button on your mouse."}
+            if isFn || !modifierKeys.isEmpty || keyCode != 0 {return "Invalid mouse shortcut."}
+            if modifiers & ~UInt32(controlKey|optionKey|shiftKey|cmdKey) != 0 {return "Unsupported modifier."}
+            return nil
+        }
         if isFn{return keyCode==UInt32(kVK_Function) && modifiers==0 && modifierKeys.isEmpty ? nil:"Invalid Fn shortcut."}
         if isModifierOnly {
             let keys=modifierKeys.compactMap(ShortcutModifier.find)
@@ -348,8 +382,7 @@ struct ShortcutBinding: Hashable {
         if modifiers & ~allowed != 0 {return "Unsupported modifier."}
         if keyCode==UInt32(kVK_Escape) {return "Escape is reserved for cancelling dictation."}
         if ShortcutModifier.find(keyCode) != nil {return "Click the shortcut field and press and release the modifier key."}
-        let functionKeys:Set<UInt32>=[UInt32(kVK_F1),UInt32(kVK_F2),UInt32(kVK_F3),UInt32(kVK_F4),UInt32(kVK_F5),UInt32(kVK_F6),UInt32(kVK_F7),UInt32(kVK_F8),UInt32(kVK_F9),UInt32(kVK_F10),UInt32(kVK_F11),UInt32(kVK_F12),UInt32(kVK_F13),UInt32(kVK_F14),UInt32(kVK_F15),UInt32(kVK_F16),UInt32(kVK_F17),UInt32(kVK_F18),UInt32(kVK_F19),UInt32(kVK_F20)]
-        if modifiers & UInt32(controlKey|optionKey|cmdKey)==0 && !functionKeys.contains(keyCode){return "Use a modifier on its own, Control/Option/Command with a key, or a function key."}
+        if modifiers & UInt32(controlKey|optionKey|cmdKey)==0 && Self.isTypingKey(keyCode){return "Letters, numbers and typing keys need Control, Option or Command. Function keys, keypad keys and extra keys work on their own."}
         if modifiers==UInt32(cmdKey) && [UInt32(kVK_ANSI_Q),UInt32(kVK_ANSI_W),UInt32(kVK_ANSI_C),UInt32(kVK_ANSI_V),UInt32(kVK_Tab),UInt32(kVK_Space)].contains(keyCode){return "That shortcut is reserved for common macOS actions."}
         return nil
     }
@@ -357,18 +390,23 @@ struct ShortcutBinding: Hashable {
         let f=event.modifierFlags;var m:UInt32=0
         if f.contains(.control){m |= UInt32(controlKey)};if f.contains(.option){m |= UInt32(optionKey)};if f.contains(.shift){m |= UInt32(shiftKey)};if f.contains(.command){m |= UInt32(cmdKey)}
         let key=UInt32(event.keyCode)
-        let special:[UInt32:String]=[UInt32(kVK_Space):"Space",UInt32(kVK_Return):"Return",UInt32(kVK_Tab):"Tab",UInt32(kVK_Delete):"Delete",UInt32(kVK_ForwardDelete):"Forward Delete",UInt32(kVK_LeftArrow):"←",UInt32(kVK_RightArrow):"→",UInt32(kVK_UpArrow):"↑",UInt32(kVK_DownArrow):"↓",UInt32(kVK_Home):"Home",UInt32(kVK_End):"End",UInt32(kVK_PageUp):"Page Up",UInt32(kVK_PageDown):"Page Down"]
+        let special:[UInt32:String]=[UInt32(kVK_Help):"Insert",UInt32(kVK_ContextualMenu):"Menu",UInt32(kVK_ANSI_KeypadEnter):"Keypad Enter",UInt32(kVK_ANSI_KeypadClear):"Keypad Clear",UInt32(kVK_ANSI_KeypadDecimal):"Keypad .",UInt32(kVK_ANSI_KeypadMultiply):"Keypad *",UInt32(kVK_ANSI_KeypadPlus):"Keypad +",UInt32(kVK_ANSI_KeypadDivide):"Keypad /",UInt32(kVK_ANSI_KeypadMinus):"Keypad -",UInt32(kVK_ANSI_KeypadEquals):"Keypad =",UInt32(kVK_ANSI_Keypad0):"Keypad 0",UInt32(kVK_ANSI_Keypad1):"Keypad 1",UInt32(kVK_ANSI_Keypad2):"Keypad 2",UInt32(kVK_ANSI_Keypad3):"Keypad 3",UInt32(kVK_ANSI_Keypad4):"Keypad 4",UInt32(kVK_ANSI_Keypad5):"Keypad 5",UInt32(kVK_ANSI_Keypad6):"Keypad 6",UInt32(kVK_ANSI_Keypad7):"Keypad 7",UInt32(kVK_ANSI_Keypad8):"Keypad 8",UInt32(kVK_ANSI_Keypad9):"Keypad 9",UInt32(kVK_JIS_Eisu):"Eisu",UInt32(kVK_JIS_Kana):"Kana",UInt32(kVK_Space):"Space",UInt32(kVK_Return):"Return",UInt32(kVK_Tab):"Tab",UInt32(kVK_Delete):"Delete",UInt32(kVK_ForwardDelete):"Forward Delete",UInt32(kVK_LeftArrow):"←",UInt32(kVK_RightArrow):"→",UInt32(kVK_UpArrow):"↑",UInt32(kVK_DownArrow):"↓",UInt32(kVK_Home):"Home",UInt32(kVK_End):"End",UInt32(kVK_PageUp):"Page Up",UInt32(kVK_PageDown):"Page Down"]
         let fs:[Int]=[kVK_F1,kVK_F2,kVK_F3,kVK_F4,kVK_F5,kVK_F6,kVK_F7,kVK_F8,kVK_F9,kVK_F10,kVK_F11,kVK_F12,kVK_F13,kVK_F14,kVK_F15,kVK_F16,kVK_F17,kVK_F18,kVK_F19,kVK_F20]
-        let name=special[key] ?? fs.firstIndex(of:Int(key)).map{"F\($0+1)"} ?? event.charactersIgnoringModifiers?.uppercased() ?? "Key \(key)"
+        let typed=event.charactersIgnoringModifiers?.trimmingCharacters(in:.whitespacesAndNewlines.union(.controlCharacters)).uppercased() ?? ""
+        let name=special[key] ?? fs.firstIndex(of:Int(key)).map{"F\($0+1)"} ?? (typed.isEmpty || typed.unicodeScalars.contains{$0.properties.generalCategory == .privateUse} ? "Key \(key)":typed)
         return ShortcutBinding(keyCode:key,modifiers:m,name:name)
     }
-    func withFlags(_ flags:NSEvent.ModifierFlags)->ShortcutBinding {
+    static func carbonModifiers(_ flags:NSEvent.ModifierFlags)->UInt32 {
         var mask:UInt32=0
         if flags.contains(.control){mask |= UInt32(controlKey)}
         if flags.contains(.option){mask |= UInt32(optionKey)}
         if flags.contains(.shift){mask |= UInt32(shiftKey)}
         if flags.contains(.command){mask |= UInt32(cmdKey)}
-        return ShortcutBinding(keyCode:keyCode,modifiers:mask,name:keyName)
+        return mask
+    }
+    func withFlags(_ flags:NSEvent.ModifierFlags)->ShortcutBinding {
+        if let mouseButton {return .mouse(mouseButton,modifiers:Self.carbonModifiers(flags))}
+        return ShortcutBinding(keyCode:keyCode,modifiers:Self.carbonModifiers(flags),name:keyName)
     }
 }
 
@@ -393,7 +431,26 @@ struct ShortcutCaptureReader {
             return keyDown(binding)
         }
         if event.type == .keyUp {return keyUp(code)}
+        if event.type == .otherMouseDown {return mouseDown(event.buttonNumber,flags:event.modifierFlags)}
+        if event.type == .otherMouseUp {return mouseUp(event.buttonNumber)}
         return .none
+    }
+    /// An extra mouse button (middle or side). Left and right clicks never reach here.
+    mutating func mouseDown(_ button:Int,flags:NSEvent.ModifierFlags)->Result {
+        guard ShortcutBinding.mouseButtons.contains(button) else{return .none}
+        if modifiers.pressed.contains(UInt32(kVK_Function)) {
+            return .error("Fn can't be combined with a mouse button. Use Control, Option, Shift or Command.")
+        }
+        if let base,base.mouseButton != button {
+            return .error("Use one mouse button with your modifiers.")
+        }
+        let binding=ShortcutBinding.mouse(button,modifiers:ShortcutBinding.carbonModifiers(flags))
+        base=binding;candidate=binding
+        return .changed(binding.labels)
+    }
+    mutating func mouseUp(_ button:Int)->Result {
+        guard base?.mouseButton==button,let candidate else{return .none}
+        return .complete(candidate)
     }
     mutating func modifier(code:UInt32,flags:NSEvent.ModifierFlags)->Result {
         guard let down=modifiers.update(code:code,flags:flags) else{return .none}
@@ -405,14 +462,14 @@ struct ShortcutCaptureReader {
         return .changed(candidate?.labels ?? [])
     }
     mutating func keyDown(_ binding:ShortcutBinding)->Result {
-        if let base,base.keyCode != binding.keyCode {
+        if let base,base.isMouse || base.keyCode != binding.keyCode {
             return .error("Use one regular key with your modifiers.")
         }
         base=binding;candidate=binding
         return .changed(binding.labels)
     }
     mutating func keyUp(_ code:UInt32)->Result {
-        guard base?.keyCode==code,let candidate else{return .none}
+        guard let base,!base.isMouse,base.keyCode==code,let candidate else{return .none}
         return .complete(candidate)
     }
 }
@@ -449,8 +506,31 @@ struct ShortcutConfiguration: Equatable {
     }
 }
 
+/// Which mouse shortcut a button press belongs to. A press matches only with exactly the bound
+/// modifiers; its release always ends the shortcut it started, even if modifiers changed.
+struct MouseShortcutMatcher {
+    private(set) var bindings=[UInt32:ShortcutBinding]()
+    private var held=[Int:UInt32]()
+    var isEmpty:Bool{bindings.isEmpty}
+    var buttons:Set<Int>{Set(bindings.values.compactMap(\.mouseButton))}
+    mutating func add(_ id:UInt32,_ binding:ShortcutBinding){bindings[id]=binding}
+    /// The shortcut id this press starts, or nil when it is not a shortcut (let it through).
+    mutating func down(button:Int,flags:NSEvent.ModifierFlags)->UInt32? {
+        let mask=ShortcutBinding.carbonModifiers(flags)
+        guard let id=bindings.first(where:{$0.value.mouseButton==button && $0.value.modifiers==mask})?.key else{return nil}
+        held[button]=id;return id
+    }
+    /// The shortcut id this release ends, or nil when its press wasn't one.
+    mutating func up(button:Int)->UInt32? {held.removeValue(forKey:button)}
+    /// Ids still held, for a release when monitoring stops.
+    mutating func releaseAll()->[UInt32] {defer{held.removeAll()};return Array(held.values)}
+    mutating func removeAll(){bindings.removeAll();held.removeAll()}
+}
+
 /// Registered Carbon chords handle ordinary keyboard shortcuts on every
 /// keyboard. The optional flags-only monitor resolves standalone modifiers.
+/// Extra mouse buttons go through an event tap that swallows bound clicks (so Back doesn't also
+/// go back in the browser); without Accessibility it falls back to a plain monitor.
 final class GlobalShortcutRouter {
     private var config=ShortcutConfiguration.defaults
     private var handler:EventHandlerRef?
@@ -460,6 +540,9 @@ final class GlobalShortcutRouter {
     private var modifierGlobal:Any?;private var modifierLocal:Any?
     private var modifierBindings=[UInt32:Set<UInt32>]()
     private var modifierState=ShortcutModifierState()
+    private var mouse=MouseShortcutMatcher()
+    private var mouseTap:CFMachPort?;private var mouseTapSource:CFRunLoopSource?
+    private var mouseGlobal:Any?;private var mouseLocal:Any?
     private let headset=HeadsetButtonMonitor()
     /// The wired earphone button is claimed only while Live is on; otherwise it controls music.
     private var headsetEnabled=false
@@ -505,6 +588,10 @@ final class GlobalShortcutRouter {
                 modifierBindings[id]=Set(binding.physicalModifiers)
                 roles[id]=role;id+=1;continue
             }
+            if binding.isMouse {
+                mouse.add(id,binding)
+                roles[id]=role;id+=1;continue
+            }
             var ref:EventHotKeyRef?
             let result=RegisterEventHotKey(binding.keyCode,binding.modifiers,EventHotKeyID(signature:Self.signature,id:id),GetApplicationEventTarget(),0,&ref)
             guard result==noErr,let ref else {
@@ -525,6 +612,7 @@ final class GlobalShortcutRouter {
     }
     func refreshPermissions(){
         if !suspended,headsetEnabled,CGPreflightPostEventAccess() {headset.start()} else {headset.stop()}
+        refreshMouseMonitoring()
         guard !suspended,!modifierBindings.isEmpty else {removeModifierMonitoring();return}
         if modifierLocal==nil {
             modifierLocal=NSEvent.addLocalMonitorForEvents(matching:.flagsChanged){[weak self] event in
@@ -539,6 +627,81 @@ final class GlobalShortcutRouter {
             modifierGlobal=NSEvent.addGlobalMonitorForEvents(matching:.flagsChanged){[weak self] event in self?.receiveModifier(event)}
         }
     }
+    // MARK: Mouse buttons
+
+    private func refreshMouseMonitoring(){
+        guard !suspended,!mouse.isEmpty else {removeMouseMonitoring();return}
+        if let mouseTap {
+            if !CGEvent.tapIsEnabled(tap:mouseTap) {CGEvent.tapEnable(tap:mouseTap,enable:true)}
+            return
+        }
+        // An active tap needs Accessibility. It is the only way to keep a bound side button from
+        // also doing Back/Forward in the frontmost app.
+        if AXIsProcessTrusted(),installMouseTap() {removeMouseMonitors();return}
+        if mouseLocal==nil {
+            mouseLocal=NSEvent.addLocalMonitorForEvents(matching:[.otherMouseDown,.otherMouseUp]){[weak self] event in
+                guard let self else{return event}
+                return self.handleMouse(button:event.buttonNumber,down:event.type == .otherMouseDown,flags:event.modifierFlags) ? nil:event
+            }
+        }
+        if mouseGlobal==nil {
+            mouseGlobal=NSEvent.addGlobalMonitorForEvents(matching:[.otherMouseDown,.otherMouseUp]){[weak self] event in
+                _=self?.handleMouse(button:event.buttonNumber,down:event.type == .otherMouseDown,flags:event.modifierFlags)
+            }
+        }
+    }
+    private func installMouseTap()->Bool{
+        let mask=(1<<CGEventType.otherMouseDown.rawValue)|(1<<CGEventType.otherMouseUp.rawValue)
+        guard let tap=CGEvent.tapCreate(tap:.cgSessionEventTap,place:.headInsertEventTap,options:.defaultTap,eventsOfInterest:CGEventMask(mask),callback:{_,type,event,owner in
+            guard let owner else{return Unmanaged.passUnretained(event)}
+            let router=Unmanaged<GlobalShortcutRouter>.fromOpaque(owner).takeUnretainedValue()
+            switch type {
+            case .tapDisabledByTimeout,.tapDisabledByUserInput:
+                if let tap=router.mouseTap{CGEvent.tapEnable(tap:tap,enable:true)}
+                return Unmanaged.passUnretained(event)
+            case .otherMouseDown,.otherMouseUp:
+                let button=Int(event.getIntegerValueField(.mouseEventButtonNumber))
+                let flags=NSEvent.ModifierFlags(rawValue:UInt(event.flags.rawValue))
+                return router.handleMouse(button:button,down:type == .otherMouseDown,flags:flags) ? nil:Unmanaged.passUnretained(event)
+            default:
+                return Unmanaged.passUnretained(event)
+            }
+        },userInfo:Unmanaged.passUnretained(self).toOpaque()) else{return false}
+        let source=CFMachPortCreateRunLoopSource(kCFAllocatorDefault,tap,0)
+        CFRunLoopAddSource(CFRunLoopGetMain(),source,.commonModes)
+        CGEvent.tapEnable(tap:tap,enable:true)
+        mouseTap=tap;mouseTapSource=source
+        return true
+    }
+    /// Returns true when the click belongs to a shortcut and should not reach other apps.
+    @discardableResult func handleMouse(button:Int,down:Bool,flags:NSEvent.ModifierFlags)->Bool{
+        guard !suspended else{return false}
+        if down {
+            guard let id=mouse.down(button:button,flags:flags) else{return false}
+            receive(id,down:true);return true
+        }
+        guard let id=mouse.up(button:button) else{return false}
+        receive(id,down:false);return true
+    }
+    private func removeMouseMonitors(){
+        if let mouseGlobal{NSEvent.removeMonitor(mouseGlobal)}
+        if let mouseLocal{NSEvent.removeMonitor(mouseLocal)}
+        mouseGlobal=nil;mouseLocal=nil
+    }
+    private func removeMouseMonitoring(){
+        removeMouseMonitors()
+        if let mouseTap {
+            CGEvent.tapEnable(tap:mouseTap,enable:false)
+            if let mouseTapSource{CFRunLoopRemoveSource(CFRunLoopGetMain(),mouseTapSource,.commonModes)}
+            CFMachPortInvalidate(mouseTap)
+        }
+        mouseTap=nil;mouseTapSource=nil
+        for id in mouse.releaseAll() {
+            pressed.remove(id)
+            if activeHold==id{activeHold=nil;onHoldUp()}
+        }
+    }
+
     private func receiveModifier(_ event:NSEvent){
         handleModifier(code:UInt32(event.keyCode),flags:event.modifierFlags)
     }
@@ -578,6 +741,7 @@ final class GlobalShortcutRouter {
         headset.stop()
         for ref in refs.values{UnregisterEventHotKey(ref)}
         refs.removeAll();removeModifierMonitoring();modifierBindings.removeAll()
+        removeMouseMonitoring();mouse.removeAll()
         roles.removeAll();pressed.removeAll();activeHold=nil
     }
 }
