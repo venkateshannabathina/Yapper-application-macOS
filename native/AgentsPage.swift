@@ -10,11 +10,11 @@ struct AgentsPage: View {
     private var claudeHint: String {
         if let claudeNote { return claudeNote }
         switch claude {
-        case .notInstalled: return "Install the Claude app to send it requests by voice."
-        case .notConnected: return "Not connected. Connect so Claude reports back here when it finishes."
-        case .connected: return "Connected. Claude reports back here when it finishes a request."
-        case .moved: return "Yapper moved since it connected. Reconnect so Claude can report back."
-        case .unreadable: return "Claude's settings file couldn't be read, so Yapper left it alone."
+        case .notInstalled: return "Install the Claude app first."
+        case .notConnected: return "Not connected."
+        case .connected: return "Connected."
+        case .moved: return "Reconnect needed."
+        case .unreadable: return "Couldn't read Claude's settings."
         }
     }
 
@@ -22,10 +22,10 @@ struct AgentsPage: View {
         do {
             if claude == .connected {
                 try ClaudeConnection.disconnect()
-                claudeNote = "Disconnected. Quit and reopen Claude to finish."
+                claudeNote = "Disconnected. Reopen Claude."
             } else {
                 try ClaudeConnection.connect()
-                claudeNote = "Connected. Quit and reopen Claude to finish."
+                claudeNote = "Connected. Reopen Claude."
             }
         } catch {
             claudeNote = error.localizedDescription
@@ -36,7 +36,7 @@ struct AgentsPage: View {
     var body: some View {
         @Bindable var settings = settings
         SettingsPage(title: "Agents",
-                     intro: "Talk to your AI apps by voice. Yapper sends what you say and brings back a short summary of what they did.") {
+                     intro: "Talk to your AI apps. Yapper brings back a short summary.") {
             SettingsCard(label: "Apps") {
                 SettingsRow(title: "Claude", hint: claudeHint) {
                     Button(claude == .connected ? "Disconnect" : claude == .moved ? "Reconnect" : "Connect", action: toggleClaude)
@@ -58,8 +58,8 @@ struct AgentsPage: View {
             SettingsCard(label: "Replies") {
                 SettingsRow(title: "Summary style",
                             hint: settings.summaryStyle == .adhd
-                                ? "Result first, short bullet lines, nothing extra."
-                                : "Full explanation of every step.") {
+                                ? "Short and to the point."
+                                : "Every step explained.") {
                     Picker("Summary style", selection: $settings.summaryStyle) {
                         ForEach(YapperSettingsStore.SummaryStyle.allCases) { Text($0.label).tag($0) }
                     }
@@ -68,7 +68,7 @@ struct AgentsPage: View {
                     .fixedSize()
                 }
                 SettingsRow(title: "Read summary aloud",
-                            hint: "Live only: reads the answer in your earphones when you talked through them; stays quiet at the desk.") {
+                            hint: "Reads answers in your earphones.") {
                     HStack(spacing: 8) {
                         Button {
                             speaker.speak(Speaker.sample(for: settings.summaryStyle))

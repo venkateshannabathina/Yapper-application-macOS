@@ -10,16 +10,16 @@ struct PrivacyPage: View {
             SettingsCard {
                 SettingsRow(title: "Keep history",
                             hint: model.saveHistory
-                                ? "Your transcripts are saved only on this Mac."
-                                : "New transcripts aren't saved anywhere.") {
+                                ? "Saved only on this Mac."
+                                : "Nothing is saved.") {
                     Toggle("Keep history", isOn: Binding(get: { model.saveHistory },
                                                          set: { model.setHistory($0) }))
                         .labelsHidden().toggleStyle(.switch)
                 }
                 SettingsRow(title: "Delete all history",
                             hint: count == 0
-                                ? "No saved transcripts on this Mac."
-                                : "Permanently removes \(count) saved transcript\(count == 1 ? "" : "s") from this Mac.") {
+                                ? "Nothing saved."
+                                : "Removes \(count) saved transcript\(count == 1 ? "" : "s").") {
                     Button("Delete…", role: .destructive) { confirmDelete = true }
                         .buttonStyle(SoftButtonStyle(role: .destructive))
                         .disabled(count == 0)
@@ -28,7 +28,7 @@ struct PrivacyPage: View {
             SettingsCard(label: "Permissions") {
                 SettingsRow(title: model.permissionsReady ? "All permissions on" : "\(model.missingPermissions.count) of 4 off",
                             hint: model.permissionsReady
-                                ? "Microphone, Speech Recognition, Accessibility and Input Monitoring."
+                                ? "Everything Yapper needs is on."
                                 : "Off: \(model.missingPermissions.joined(separator: ", ")).") {
                     Button("Review…") { model.requestSetup() }
                         .buttonStyle(SoftButtonStyle())
@@ -40,7 +40,7 @@ struct PrivacyPage: View {
             Button("Delete All", role: .destructive) { model.setHistory(model.saveHistory, clear: true) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Every saved transcript will be removed from this Mac. This can't be undone.")
+            Text("This can't be undone.")
         }
     }
 }

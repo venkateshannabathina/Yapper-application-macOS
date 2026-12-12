@@ -15,9 +15,9 @@ struct VoicePage: View {
     /// Which input an earbud double-tap would use with the current choice.
     private var earbudTapHint: String {
         guard model.bluetoothEarbudsEnabled, let mic = Microphones.earbudTapInput(preferredUID: micUID) else {
-            return "Check which microphone Yapper actually hears."
+            return "Check Yapper hears you."
         }
-        return "Check which microphone Yapper actually hears. Earbud double-taps record from \(mic.name)."
+        return "Check Yapper hears you. Earbuds use \(mic.name)."
     }
     private var selectedMicIsBluetooth: Bool {
         guard !micUID.isEmpty else { return false }
@@ -30,8 +30,8 @@ struct VoicePage: View {
             SettingsCard {
                 SettingsRow(title: "Microphone",
                             hint: selectedMicIsBluetooth
-                                ? "Every way of dictating records from your earbuds. After a double-tap, just stop talking: it ends by itself after 2 seconds of quiet (a second double-tap would open Siri while the earbud mic is on)."
-                                : "Auto uses your earphones' mic whenever they're connected, otherwise your Mac's mic. After an earbud double-tap, just stop talking: it ends by itself after 2 seconds of quiet.") {
+                                ? "Records from your earbuds."
+                                : "Auto picks your earphones, or your Mac's mic.") {
                     Picker("Microphone", selection: Binding(get: { micUID },
                                                             set: { model.setSetting("microphoneUID", $0) })) {
                         Text(Microphones.resolve("").map { "Auto (\($0.name))" } ?? "Auto").tag("")
@@ -57,13 +57,13 @@ struct VoicePage: View {
                         .disabled(busy)
                 }
                 SettingsRow(title: "Device notices",
-                            hint: "The recording pill opens with a short notice when earphones connect or disconnect, or the sound moves to another device.") {
+                            hint: "Tells you when earphones connect or disconnect.") {
                     Toggle("Device notices", isOn: Binding(get: { model.deviceNotices },
                                                            set: { model.setSetting("deviceNotices", $0) }))
                         .labelsHidden().toggleStyle(.switch)
                 }
                 SettingsRow(title: "Start and stop sounds",
-                            hint: "A soft tick when Yapper starts listening and another when it stops: your cue when you're not looking at the screen.") {
+                            hint: "A tick when listening starts and stops.") {
                     Toggle("Start and stop sounds", isOn: $settings.sounds)
                         .labelsHidden().toggleStyle(.switch)
                 }
@@ -173,7 +173,7 @@ private struct ReadingVoiceBox: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(isEdge ? "Edge voices are online: summaries are sent to Microsoft to be spoken. Offline, a voice on this Mac reads them."
+        .help(isEdge ? "Edge voices need the internet. Mac voices work offline."
                      : "Reads on this Mac. Nothing leaves it.")
     }
 
@@ -274,7 +274,7 @@ private struct LanguagesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Languages").font(Type.ui(20, .semibold))
-            Text("Pick every language you speak. Yapper dictates in the first one; switch it any time.")
+            Text("Pick the languages you speak. The first one is used.")
                 .font(Type.rowHint).foregroundStyle(Ink.muted)
             TextField("Search", text: $query).textFieldStyle(.roundedBorder)
             List(filtered, id: \.self) { lang in

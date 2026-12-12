@@ -18,7 +18,7 @@ struct AccountPage: View {
                             .background(Ink.control, in: Circle())
                             .accessibilityHidden(true)
                     }
-                    SettingsRow(title: "Sign out", hint: "Your dictation history stays on this Mac.") {
+                    SettingsRow(title: "Sign out", hint: "Your history stays on this Mac.") {
                         Button("Sign Out…") { confirmSignOut = true }
                             .buttonStyle(SoftButtonStyle())
                     }
@@ -26,7 +26,7 @@ struct AccountPage: View {
             } else {
                 SettingsCard {
                     SettingsRow(title: "Not signed in",
-                                hint: account.configured ? "Sign in on Yapper's website, in your browser."
+                                hint: account.configured ? "Sign in from your browser."
                                                          : "Sign-in isn't set up in this build.") {
                         Button("Sign In") { account.signIn() }
                             .buttonStyle(SoftButtonStyle())
@@ -39,7 +39,7 @@ struct AccountPage: View {
             Button("Sign Out", role: .destructive) { account.signOut() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("You'll need to sign in again to use Yapper. Your dictation history stays on this Mac.")
+            Text("Your history stays on this Mac.")
         }
     }
 

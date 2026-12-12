@@ -23,7 +23,7 @@ struct AboutPage: View {
                 }
                 if updates.available {
                     SettingsRow(title: "Install updates automatically",
-                                hint: "Only the parts that changed are downloaded. Your settings, sign-in and permissions stay as they are.") {
+                                hint: "Your settings stay as they are.") {
                         Toggle("Install updates automatically", isOn: Binding(get: { updates.installAutomatically },
                                                                               set: { updates.installAutomatically = $0 }))
                             .labelsHidden().toggleStyle(.switch)
@@ -32,7 +32,7 @@ struct AboutPage: View {
             }
             SettingsCard(label: "Feedback") {
                 SettingsRow(title: "Send feedback",
-                            hint: "Tell us what's glitching or what you'd like. You can type it or dictate it.") {
+                            hint: "Tell us what's broken or what you'd like.") {
                     Button("Send Feedback…") { store.feedbackOpen = true }
                         .buttonStyle(SoftButtonStyle())
                 }
@@ -44,15 +44,15 @@ struct AboutPage: View {
     private var updateHint: String {
         guard updates.available else {
             #if YAPPER_DEV
-            return "Development build: it updates when you rebuild with ./dev.sh, not from the website."
+            return "Development build: no updates."
             #else
             return "Updates aren't set up in this build."
             #endif
         }
         switch updates.pending {
-        case .ready(let version): return "Yapper \(version) is downloaded. Restart to install it, or it installs the next time Yapper quits."
+        case .ready(let version): return "Yapper \(version) is ready. Restart to install."
         case .available(let version): return "Yapper \(version) is available."
-        case .downloading(let version): return "Downloading Yapper \(version) in the background."
+        case .downloading(let version): return "Downloading Yapper \(version)…"
         case nil: break
         }
         guard let last = updates.lastChecked else { return "Yapper checks for updates every few hours." }
@@ -118,7 +118,7 @@ private struct FeedbackSheet: View {
             }
             Toggle("Include Yapper's log from the last 30 minutes", isOn: $attachLog)
                 .font(Type.rowHint).foregroundStyle(Ink.muted)
-            Text("Sends what you write and your Yapper and macOS versions\(attachLog ? ", plus the log," : "") to the Yapper team. Your dictations are never included.")
+            Text("Your dictations are never included.")
                 .font(Type.rowHint).foregroundStyle(Ink.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if case .blocked(let why) = mic.state { Text(why).font(Type.rowHint).foregroundStyle(Ink.danger) }
