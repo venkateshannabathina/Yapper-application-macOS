@@ -58,6 +58,23 @@ struct FeedbackReport: Equatable {
         return parts.url
     }
 
+    /// The JSON sent to the feedback form service (Web3Forms: it emails the message to the
+    /// inbox its access key belongs to, so no address is written into the app). The log goes
+    /// in the message, after the details, cut to its last `logLimit` characters.
+    func formFields(accessKey: String, log: String?, logLimit: Int = 20_000) -> [String: String] {
+        var text = body
+        if let log, !log.isEmpty {
+            let tail = log.count > logLimit ? "…" + String(log.suffix(logLimit)) : log
+            text += "\n\nRecent log:\n" + tail
+        }
+        return ["access_key": accessKey, "subject": subject, "from_name": "Yapper \(appVersion)", "message": text]
+    }
+
+    /// Info.plist `YapperFeedbackKey`: the form service's access key. Empty: Send opens Mail.
+    static func formKey(_ info: [String: Any]) -> String {
+        (info["YapperFeedbackKey"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+    }
+
     /// The feedback address from Info.plist (`YapperFeedbackEmail`); empty means the person
     /// types one in their mail app.
     static func recipient(_ info: [String: Any]) -> String {

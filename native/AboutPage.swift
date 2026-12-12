@@ -4,6 +4,7 @@ import SwiftUI
 
 /// Settings → About: the version, updates (Updates owns their state) and Send Feedback.
 struct AboutPage: View {
+    @EnvironmentObject private var model: FlowModel
     @Bindable private var store = Store.shared
     private let updates = Updates.shared
 
@@ -26,13 +27,13 @@ struct AboutPage: View {
             }
             SettingsCard(label: "Feedback") {
                 SettingsRow(title: "Send feedback",
-                            hint: "Tell us what's glitching or what you'd like. It opens an email with your Yapper and macOS versions filled in.") {
+                            hint: "Tell us what's glitching or what you'd like. You can type it or dictate it.") {
                     Button("Send Feedback…") { store.feedbackOpen = true }
                         .buttonStyle(SoftButtonStyle())
                 }
             }
         }
-        .sheet(isPresented: $store.feedbackOpen) { FeedbackSheet() }
+        .sheet(isPresented: $store.feedbackOpen) { FeedbackSheet().environmentObject(model) }
     }
 
     private var updateHint: String {
@@ -49,58 +50,114 @@ struct AboutPage: View {
     }
 }
 
+/// One box, a mic to dictate into it, Cancel and Send. Send goes straight to the Yapper team
+/// when the build has a form key, otherwise it opens a ready email.
 private struct FeedbackSheet: View {
+    @EnvironmentObject private var model: FlowModel
     @Environment(\.dismiss) private var dismiss
-    @State private var kind = FeedbackReport.Kind.bug
+    @StateObject private var mic = OB.MicListener()
     @State private var message = ""
+    @State private var before = ""
     @State private var attachLog = true
+    @State private var sending = false
     @State private var problem = ""
+    @FocusState private var focused: Bool
+
+    private var listening: Bool { mic.state == .listening }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Send Feedback").font(Type.ui(17, .semibold)).foregroundStyle(Ink.text)
-            Picker("Kind", selection: $kind) {
-                ForEach(FeedbackReport.Kind.allCases) { Text($0.rawValue).tag($0) }
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Send feedback").font(Type.ui(19, .semibold)).foregroundStyle(Ink.text)
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $message)
+                    .font(Type.ui(14))
+                    .scrollContentBackground(.hidden)
+                    .focused($focused)
+                    .disabled(listening || sending)
+                    .accessibilityLabel("Your feedback")
+                if message.isEmpty && !listening {
+                    Text("What happened, or what would make Yapper better?")
+                        .font(Type.ui(14)).foregroundStyle(Ink.muted)
+                        .padding(.leading, 5).allowsHitTesting(false)
+                }
             }
-            .pickerStyle(.segmented).labelsHidden()
-            Text(kind == .bug ? "What happened, and what did you expect? For example: \"Holding Fn did nothing the first time after lunch.\""
-                              : "What would make Yapper better for you?")
+            .padding(12)
+            .frame(height: 170)
+            .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Ink.line, lineWidth: 1))
+            .overlay(alignment: .bottomTrailing) {
+                Button(action: toggleMic) {
+                    Image(systemName: listening ? "stop.circle.fill" : "mic")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(listening ? Ink.danger : Ink.muted)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(listening ? "Stop dictating" : "Dictate")
+                .accessibilityLabel(listening ? "Stop dictating" : "Dictate")
+                .padding(8)
+                .disabled(sending)
+            }
+            Toggle("Include Yapper's log from the last 30 minutes", isOn: $attachLog)
+                .font(Type.rowHint).foregroundStyle(Ink.muted)
+            Text("Sends what you write and your Yapper and macOS versions\(attachLog ? ", plus the log," : "") to the Yapper team. Your dictations are never included.")
                 .font(Type.rowHint).foregroundStyle(Ink.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            TextEditor(text: $message)
-                .font(Type.ui(13))
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .background(Ink.control, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .frame(minHeight: 140)
-                .accessibilityLabel("Your feedback")
-            Toggle("Attach Yapper's log from the last 30 minutes (no transcripts)", isOn: $attachLog)
-                .font(Type.rowHint).foregroundStyle(Ink.muted)
+            if case .blocked(let why) = mic.state { Text(why).font(Type.rowHint).foregroundStyle(Ink.danger) }
             if !problem.isEmpty {
                 Text(problem).font(Type.rowHint).foregroundStyle(Ink.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
+            HStack(spacing: 10) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Send…") {
-                    var report = FeedbackSender.report(kind: kind, message: message)
-                    if let issue = FeedbackSender.send(&report, attachLog: attachLog) { problem = issue }
-                    else { dismiss() }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!FeedbackReport(message: message).canSend)
+                Button("Cancel") { mic.stop(); dismiss() }
+                    .buttonStyle(SoftButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                Button(sending ? "Sending…" : "Send", action: send)
+                    .buttonStyle(SoftButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!FeedbackReport(message: message).canSend || listening || sending)
             }
         }
-        .padding(22)
-        .frame(width: 460)
+        .padding(26)
+        .frame(width: 480)
         .background(Ink.page)
         .preferredColorScheme(.dark)
+        .onAppear { focused = true }
+        .onDisappear { mic.stop() }
+        // Words appear in the box as they're heard, after whatever was typed before.
+        .onChange(of: mic.heard) { _, heard in if listening { message = join(before, heard) } }
+    }
+
+    private func join(_ a: String, _ b: String) -> String {
+        if a.isEmpty || b.isEmpty || a.hasSuffix(" ") || a.hasSuffix("\n") { return a + b }
+        return a + " " + b
+    }
+
+    private func toggleMic() {
+        if listening {
+            mic.finish { text in message = join(before, text) }
+        } else {
+            before = message
+            problem = ""
+            mic.start(deviceUID: model.settings["microphoneUID"] as? String, locale: model.locale, wholePhrase: true)
+        }
+    }
+
+    private func send() {
+        let report = FeedbackSender.report(kind: .other, message: message)
+        sending = true; problem = ""
+        FeedbackSender.send(report, attachLog: attachLog) { issue in
+            sending = false
+            if let issue { problem = issue } else { dismiss() }
+        }
     }
 }
 
-/// Opens the feedback email: in Mail with the log attached, or with a mailto: link (no log;
-/// the log is shown in Finder to attach by hand) when Mail isn't set up.
+/// Delivers feedback: straight to the Yapper team through the form service (Info.plist
+/// `YapperFeedbackKey`), or, without a key, as an email in Mail with the log attached (a
+/// mailto: link, log shown in Finder, when Mail isn't set up).
 @MainActor enum FeedbackSender {
     static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
@@ -118,8 +175,31 @@ private struct FeedbackSheet: View {
                               machine: String(cString: model))
     }
 
-    /// Nil when the email opened; otherwise what went wrong, for the sheet.
-    static func send(_ report: inout FeedbackReport, attachLog: Bool) -> String? {
+    /// Sends to the form service when the build has a key, else opens an email. `done` gets
+    /// nil on success, or what went wrong, for the sheet.
+    static func send(_ report: FeedbackReport, attachLog: Bool, done: @escaping @MainActor (String?) -> Void) {
+        let key = FeedbackReport.formKey(Bundle.main.infoDictionary ?? [:])
+        guard !key.isEmpty else { var copy = report; done(openEmail(&copy, attachLog: attachLog)); return }
+        let log = attachLog ? writeLog().flatMap { try? String(contentsOf: $0, encoding: .utf8) } : nil
+        var request = URLRequest(url: URL(string: "https://api.web3forms.com/submit")!, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: report.formFields(accessKey: key, log: log))
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let reply = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let ok = error == nil && status == 200 && (reply?["success"] as? Bool ?? true)
+            let detail = error?.localizedDescription ?? (reply?["message"] as? String ?? "")
+            if !ok { feedbackLog.error("Feedback not sent: HTTP \(status) \(detail, privacy: .public)") }
+            let issue: String? = ok ? nil : (error != nil ? "Couldn't reach the internet. Check your connection and try again."
+                                                          : "Feedback couldn't be sent right now. Try again in a minute.")
+            Task { @MainActor in done(issue) }
+        }.resume()
+    }
+
+    /// Nil when the email opened; otherwise what went wrong.
+    private static func openEmail(_ report: inout FeedbackReport, attachLog: Bool) -> String? {
         let recipient = FeedbackReport.recipient(Bundle.main.infoDictionary ?? [:])
         let log = attachLog ? writeLog() : nil
         report.logName = log?.lastPathComponent
@@ -152,3 +232,4 @@ private struct FeedbackSheet: View {
         return url
     }
 }
+private let feedbackLog = Logger(subsystem: "studio.yapper.local", category: "Feedback")

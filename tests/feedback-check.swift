@@ -22,6 +22,11 @@ import Foundation
         assert(link.contains("1%2B1") && link.contains("%26") && !link.contains("Log attached"))
         assert(FeedbackReport.recipient(["YapperFeedbackEmail": " help@example.com "]) == "help@example.com")
         assert(FeedbackReport.recipient([:]) == "")
-        print("PASS feedback: subject, body, log note, mailto encoding, recipient")
+        let fields = tricky.formFields(accessKey: "KEY", log: String(repeating: "x", count: 30), logLimit: 10)
+        assert(fields["access_key"] == "KEY" && fields["subject"] == tricky.subject && fields["from_name"] == "Yapper 0.9")
+        assert(fields["message"]!.hasPrefix(tricky.body) && fields["message"]!.hasSuffix("Recent log:\n…" + String(repeating: "x", count: 10)))
+        assert(tricky.formFields(accessKey: "KEY", log: nil)["message"] == tricky.body)
+        assert(FeedbackReport.formKey(["YapperFeedbackKey": " abc "]) == "abc" && FeedbackReport.formKey([:]) == "")
+        print("PASS feedback: subject, body, log note, mailto encoding, recipient, form fields")
     }
 }
