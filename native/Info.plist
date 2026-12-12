@@ -41,6 +41,12 @@
 	<true/>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
+	<key>YapperFeedbackEmail</key>
+	<string></string>
+	<key>YapperSupabaseURL</key>
+	<string>https://dzbahimlqjybhidhmrzt.supabase.co</string>
+	<key>YapperSupabaseKey</key>
+	<string>sb_publishable_9SMAdZ8gMq3Zef3cdyXI5A_ltCvqRkR</string>
 	<key>SUPublicEDKey</key>
 	<string>1rq0o2fSn3srng6XYOnfq/VIxIel0lcHMK1ikqTa+0M=</string>
 	<key>YapperAuthAuthorizeURL</key>

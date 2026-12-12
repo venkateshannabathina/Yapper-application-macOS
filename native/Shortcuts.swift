@@ -285,6 +285,24 @@ struct ShortcutModifierState {
         return pressed.contains(code)
     }
     mutating func clear(){pressed.removeAll()}
+    /// The key is already held according to this state, yet this event says it went down
+    /// again: either a duplicate, or its release never arrived (the Mac slept or locked, or a
+    /// password field had the keyboard). Without handling it, the next press after a lost
+    /// release did nothing.
+    func missedRelease(code:UInt32,flags:NSEvent.ModifierFlags)->Bool {
+        guard pressed.contains(code),let key=ShortcutModifier.find(code),flags.contains(key.flag) else{return false}
+        return key.deviceMask==0 || flags.rawValue & key.deviceMask != 0
+    }
+    /// Lets go of every key macOS says is no longer down (`flags` is the keyboard's real
+    /// state, from CGEventSource). True when something was let go.
+    @discardableResult mutating func sync(flags:NSEvent.ModifierFlags)->Bool {
+        let old=pressed
+        for code in pressed {
+            guard let key=ShortcutModifier.find(code) else{pressed.remove(code);continue}
+            if !flags.contains(key.flag) {pressed.remove(code)}
+        }
+        return old != pressed
+    }
 }
 
 /// A physical key plus Carbon modifier mask, or a set of standalone modifiers.
@@ -465,6 +483,12 @@ final class GlobalShortcutRouter {
     private var headsetEnabled=false
     private var escape:EventHotKeyRef?
     private var suspended=false
+    /// While a held modifier shortcut records, checks the keyboard's real state, so a lost
+    /// release can't leave a recording running.
+    private var holdWatch:Timer?
+    /// Re-checks the key listener now and then, and after the Mac wakes or unlocks.
+    private var health:Timer?
+    private var wakeObservers:[(NotificationCenter,NSObjectProtocol)]=[]
     private static let signature:OSType=0x46444B31
     private static let escapeID:UInt32=2
     private static let recoverID:UInt32=4
@@ -477,12 +501,38 @@ final class GlobalShortcutRouter {
             guard let self,!self.suspended,self.headsetEnabled,self.activeHold==nil else{return}
             self.onHeadsetPress()
         }
+        let workspace=NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification,NSWorkspace.screensDidWakeNotification,NSWorkspace.sessionDidBecomeActiveNotification] {
+            wakeObservers.append((workspace,workspace.addObserver(forName:name,object:nil,queue:.main){[weak self] _ in self?.recover()}))
+        }
+        let distributed=DistributedNotificationCenter.default()
+        wakeObservers.append((distributed,distributed.addObserver(forName:Notification.Name("com.apple.screenIsUnlocked"),object:nil,queue:.main){[weak self] _ in self?.recover()}))
+        let timer=Timer(timeInterval:10,repeats:true){[weak self] _ in self?.refreshPermissions()}
+        timer.tolerance=2;RunLoop.main.add(timer,forMode:.common);health=timer
+    }
+    /// After sleep, screen lock or a user switch: forget keys whose release was lost and listen
+    /// afresh, because macOS can drop a key listener while the Mac sleeps.
+    func recover(){
+        syncModifiers()
+        if let modifierGlobal{NSEvent.removeMonitor(modifierGlobal);self.modifierGlobal=nil}
+        refreshPermissions()
+    }
+    /// Lets go of held modifier shortcuts whose keys macOS says are up.
+    func syncModifiers(flags:NSEvent.ModifierFlags=NSEvent.ModifierFlags(rawValue:UInt(CGEventSource.flagsState(.combinedSessionState).rawValue))){
+        guard modifierState.sync(flags:flags) else{return}
+        for (id,keys) in modifierBindings where pressed.contains(id) && keys != modifierState.pressed {
+            receive(id,down:false)
+        }
     }
     func setHeadsetEnabled(_ enabled:Bool){
         guard enabled != headsetEnabled else{return}
         headsetEnabled=enabled;refreshPermissions()
     }
-    deinit{clear();releaseEscape();if let handler{RemoveEventHandler(handler)}}
+    deinit{
+        clear();releaseEscape();health?.invalidate()
+        for (center,observer) in wakeObservers {center.removeObserver(observer)}
+        if let handler{RemoveEventHandler(handler)}
+    }
     private func installHandler()->Bool{
         if handler != nil{return true}
         let kinds=[UInt32(kEventHotKeyPressed),UInt32(kEventHotKeyReleased)].map{EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:$0)}
@@ -543,7 +593,14 @@ final class GlobalShortcutRouter {
         handleModifier(code:UInt32(event.keyCode),flags:event.modifierFlags)
     }
     func handleModifier(code:UInt32,flags:NSEvent.ModifierFlags){
-        guard !suspended,let down=modifierState.update(code:code,flags:flags) else{return}
+        guard !suspended else{return}
+        if activeHold==nil,modifierState.missedRelease(code:code,flags:flags) {
+            // Nothing is recording, so the earlier press is stale: forget it and take this as
+            // a new press. (While a hold records, a repeated "down" is only a duplicate.)
+            modifierState.clear()
+            for id in modifierBindings.keys where pressed.contains(id) {receive(id,down:false)}
+        }
+        guard let down=modifierState.update(code:code,flags:flags) else{return}
         // Release existing modifier shortcuts first. Never start a subset
         // merely because a larger combination is being released.
         for (id,keys) in modifierBindings where pressed.contains(id) && keys != modifierState.pressed {
@@ -557,16 +614,35 @@ final class GlobalShortcutRouter {
         if id==Self.escapeID {if down{onCancel()};return}
         if id==Self.recoverID {if !suspended && !down{onRecover()};return}
         guard !suspended,let role=roles[id] else{return}
-        if down {guard pressed.insert(id).inserted else{return};if role == .hold {if activeHold==nil,onHoldDown(){activeHold=id}}else{onToggle()}}
-        else {pressed.remove(id);if activeHold==id{activeHold=nil;onHoldUp()}}
+        if down {guard pressed.insert(id).inserted else{return};if role == .hold {if activeHold==nil,onHoldDown(){activeHold=id;watchHold()}}else{onToggle()}}
+        else {pressed.remove(id);if activeHold==id{activeHold=nil;stopHoldWatch();onHoldUp()}}
     }
+    private func watchHold(){
+        guard let id=activeHold,modifierBindings[id] != nil else{return}
+        stopHoldWatch()
+        let keys=modifierBindings[id] ?? []
+        // Acts only after macOS has reported these keys down during this hold, then up twice in
+        // a row, so a keyboard whose state macOS doesn't report never cuts a recording short.
+        var seenDown=false,upReadings=0
+        let timer=Timer(timeInterval:0.25,repeats:true){[weak self] _ in
+            guard let self,self.activeHold != nil else{self?.stopHoldWatch();return}
+            let flags=NSEvent.ModifierFlags(rawValue:UInt(CGEventSource.flagsState(.combinedSessionState).rawValue))
+            let down=keys.allSatisfy{code in ShortcutModifier.find(code).map{flags.contains($0.flag)} ?? true}
+            if down {seenDown=true;upReadings=0;return}
+            guard seenDown else{return}
+            upReadings+=1
+            if upReadings>=2 {self.syncModifiers(flags:flags)}
+        }
+        RunLoop.main.add(timer,forMode:.common);holdWatch=timer
+    }
+    private func stopHoldWatch(){holdWatch?.invalidate();holdWatch=nil}
     func reserveEscape(){guard escape==nil,installHandler() else{return};RegisterEventHotKey(UInt32(kVK_Escape),0,EventHotKeyID(signature:Self.signature,id:Self.escapeID),GetApplicationEventTarget(),0,&escape)}
     func releaseEscape(){if let escape{UnregisterEventHotKey(escape);self.escape=nil}}
     private func releaseModifiers(){
         modifierState.clear()
         for id in modifierBindings.keys {
             pressed.remove(id)
-            if activeHold==id{activeHold=nil;onHoldUp()}
+            if activeHold==id{activeHold=nil;stopHoldWatch();onHoldUp()}
         }
     }
     private func removeModifierMonitoring(){
@@ -578,6 +654,6 @@ final class GlobalShortcutRouter {
         headset.stop()
         for ref in refs.values{UnregisterEventHotKey(ref)}
         refs.removeAll();removeModifierMonitoring();modifierBindings.removeAll()
-        roles.removeAll();pressed.removeAll();activeHold=nil
+        roles.removeAll();pressed.removeAll();activeHold=nil;stopHoldWatch()
     }
 }

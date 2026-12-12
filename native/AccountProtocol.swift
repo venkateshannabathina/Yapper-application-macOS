@@ -88,6 +88,13 @@ struct AuthError: LocalizedError, Equatable {
 }
 
 enum AuthProtocol {
+    /// What a sign-in link this app didn't ask for (a stray, replayed or old one) says.
+    /// Nothing while signed in or while a sign-in of this app's is under way, so it can't
+    /// cancel the sign-in you're doing right now.
+    static func strayLinkMessage(signedIn: Bool, signInPending: Bool) -> String? {
+        signedIn || signInPending ? nil : "That sign-in link has expired. Try again."
+    }
+
     /// The website's sign-in page, opened in the default browser.
     static func authorizeURL(_ config: AuthConfig, pkce: PKCE, state: String) -> URL {
         var parts = URLComponents(url: config.authorizeURL, resolvingAgainstBaseURL: false)!

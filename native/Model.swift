@@ -12,4 +12,6 @@ final class Store {
     var showingSettings = false
     /// The settings page last open, so returning from the permissions page lands back on it.
     var settingsTab: SettingsTab = .modes
+    /// Settings → About's feedback form is open (also opened from the menus).
+    var feedbackOpen = false
 }

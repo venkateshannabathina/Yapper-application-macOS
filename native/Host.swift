@@ -202,6 +202,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         syncVoice()
         if !model.setupShown {model.shortcutStatus=voice.installShortcuts(model.shortcutConfig,allowPartial:true) ?? ""}
         window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+        #if !YAPPER_DEV
+        // Opened from the DMG or Downloads: offer to move into Applications, so updates work.
+        DispatchQueue.main.asyncAfter(deadline:.now()+1){ MainActor.assumeIsolated { AppMover.offerIfNeeded() } }
+        #endif
     }
 
     /// Feeds sign-in state into the window's routing. Signing out closes Settings, so the next
@@ -265,6 +269,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// shows when launching finishes.
     @objc func showHome() {guard let window else{return};window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
     @objc func showSettings() {showHome();MainActor.assumeIsolated { Store.shared.showingSettings = true }}
+    /// Settings → About with the feedback form open (Yapper menu and menu-bar menu).
+    @objc func showFeedback() {showHome();MainActor.assumeIsolated { let s=Store.shared;s.settingsTab = .about;s.showingSettings = true;s.feedbackOpen = true }}
     @objc func showOnboarding() {showHome();model.replayWelcome()}
     /// Also in the menu-bar menu; opens the window so you see the empty session.
     @MainActor @objc func newSession() {model.newSession();Store.shared.showingSettings=false;showHome()}
@@ -312,6 +318,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         app.addItem(withTitle:"New Session",action:#selector(newSession),keyEquivalent:"n").target=self
         app.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",").target=self
         MainActor.assumeIsolated { if let update=Updates.shared.menuItem() {app.addItem(update)} }
+        app.addItem(withTitle:"Send Feedback…",action:#selector(showFeedback),keyEquivalent:"").target=self
         app.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
         app.addItem(withTitle:"Copy last transcript",action:#selector(copyLastTranscript),keyEquivalent:"").target=self
         app.addItem(withTitle:"Live dictate",action:#selector(toggleLive),keyEquivalent:"").target=self
@@ -339,6 +346,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(withTitle:"New Session",action:#selector(newSession),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:"").target=self
         MainActor.assumeIsolated { if let update=Updates.shared.menuItem() {menu.addItem(update)} }
+        menu.addItem(withTitle:"Send Feedback…",action:#selector(showFeedback),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Copy last transcript",action:#selector(copyLastTranscript),keyEquivalent:"").target=self
         #if YAPPER_DEV

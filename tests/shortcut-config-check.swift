@@ -70,9 +70,32 @@ import Carbon
         router.handleModifier(code:UInt32(kVK_RightControl),flags:.control)
         router.handleModifier(code:UInt32(kVK_RightControl),flags:[])
         assert(toggled==1)
+
+        // A release lost while nothing recorded (Yapper was busy, then the Mac slept): the
+        // next press still starts a dictation instead of being ignored.
+        var busy=true
+        router.onHoldDown={if busy{return false};started+=1;return true}
+        router.handleModifier(code:right,flags:rightFlag)          // press while busy: ignored
+        busy=false                                                 // its release never arrives
+        router.handleModifier(code:right,flags:rightFlag)          // next press
+        assert(started==2)
+        router.handleModifier(code:right,flags:[])
+        assert(ended==2)
+        router.onHoldDown={started+=1;return true}
+
+        // After wake: keys macOS says are up are let go, ending a hold whose release was lost.
+        router.handleModifier(code:right,flags:rightFlag)
+        assert(started==3)
+        router.syncModifiers(flags:[])
+        assert(ended==3)
+        var synced=ShortcutModifierState()
+        synced.update(code:UInt32(kVK_Function),flags:.function)
+        assert(synced.missedRelease(code:UInt32(kVK_Function),flags:.function))
+        assert(!synced.sync(flags:.function) && synced.pressed==[UInt32(kVK_Function)])
+        assert(synced.sync(flags:[]) && synced.pressed.isEmpty)
         router.suspend()
         router.handleModifier(code:right,flags:rightFlag)
-        assert(started==1)
+        assert(started==3)
         let headset=HeadsetButtonMonitor()
         var headsetDown=0,headsetUp=0
         headset.onDown={headsetDown+=1};headset.onUp={headsetUp+=1}

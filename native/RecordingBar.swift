@@ -194,11 +194,14 @@ final class RecordingBar {
 
     /// Shows a short note on the bar ("Didn't catch that"), then returns it to rest, unless
     /// something else (a new dictation) has taken the bar over in the meantime.
-    func flash(_ text: String, for seconds: Double = 1.8) {
+    /// A short message on the pill. `restoring` goes back to what the pill showed before
+    /// (a dictation still processing) instead of resting.
+    func flash(_ text: String, for seconds: Double = 1.8, restoring: Bool = false) {
+        let before = restoring ? mode : .resting
         show(.message(text))
         DispatchQueue.main.asyncAfter(deadline:.now()+seconds) { [weak self] in
             guard let self, self.mode == .message(text) else{return}
-            self.show(.resting)
+            self.show(before)
         }
     }
 
