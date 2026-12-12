@@ -77,6 +77,11 @@ import Foundation
         assert(user == AccountUser(id: "u2", email: "b@example.com", name: nil))
         assert(AuthProtocol.claims(ofIDToken: "not-a-token") == nil)
 
+        // A stray sign-in link never cancels a sign-in under way, nor a signed-in session.
+        assert(AuthProtocol.strayLinkMessage(signedIn: false, signInPending: false) != nil)
+        assert(AuthProtocol.strayLinkMessage(signedIn: false, signInPending: true) == nil)
+        assert(AuthProtocol.strayLinkMessage(signedIn: true, signInPending: false) == nil)
+
         // What the Keychain stores survives a round trip.
         let session = AccountSession(tokens: tokens, user: user)
         assert(try! JSONDecoder().decode(AccountSession.self, from: JSONEncoder().encode(session)) == session)

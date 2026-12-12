@@ -39,6 +39,8 @@ target="$(uname -m)-apple-macosx14.0"
 TESTS=(
     "account-check|native/AccountProtocol.swift"
     "app-flow-check|native/AppFlow.swift"
+    "app-location-check|native/AppLocation.swift"
+    "feedback-check|native/FeedbackReport.swift"
     "audio-level|native/AudioLevelMeter.swift"
     "cues-check|native/Cues.swift"
     "data-folder-check|native/DataFolder.swift"

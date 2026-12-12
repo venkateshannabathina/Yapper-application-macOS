@@ -184,7 +184,11 @@ final class Dictation: NSObject {
     private func holdDown() -> Bool {
         let busy = phase == .requesting || phase == .recording
         if busy && (trigger == .handsFree || trigger == .button) { stop(); return false }
-        guard phase == .idle else { return false }
+        guard phase == .idle else {
+            // Still transcribing or pasting the last dictation: say so rather than ignore the key.
+            if phase == .processing || phase == .delivering { recordingBar.flash("Still finishing the last one", restoring: true) }
+            return false
+        }
         if holdTaps.pressed(at: ProcessInfo.processInfo.systemUptime) { begin(.handsFree); return false }
         begin(.hold)
         return true
