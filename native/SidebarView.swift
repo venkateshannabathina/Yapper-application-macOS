@@ -1,12 +1,11 @@
 import SwiftUI
 
 /// The main window's sidebar: the Yapper hand, the three pages, and Settings at the bottom.
-/// The toolbar's sidebar button folds it to icons only and opens it again.
+/// The toolbar's sidebar button hides it completely and brings it back.
 struct SidebarView: View {
     @Environment(Store.self) private var store
     static let expandedWidth: CGFloat = 130
-    static let collapsedWidth: CGFloat = 68
-    private var expanded: Bool { store.sidebarVisible }
+    private let expanded = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -25,7 +24,7 @@ struct SidebarView: View {
             .padding(.bottom, 14)
         }
         .padding(.horizontal, 12)
-        .frame(width: expanded ? Self.expandedWidth : Self.collapsedWidth, alignment: .leading)
+        .frame(width: Self.expandedWidth, alignment: .leading)
         .frame(maxHeight: .infinity)
     }
 

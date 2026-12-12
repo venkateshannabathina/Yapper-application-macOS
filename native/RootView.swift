@@ -75,6 +75,9 @@ struct RootView: View {
     private var mainView: some View {
         HStack(spacing: 0) {
             SidebarView()
+                // Closed: hidden entirely, the page takes the whole window.
+                .frame(width: store.sidebarVisible ? SidebarView.expandedWidth : 0, alignment: .leading)
+                .clipped()
                 .background(Palette.sidebar)
                 // Hairline divider inside the sidebar's last half point.
                 .overlay(alignment: .trailing) {
