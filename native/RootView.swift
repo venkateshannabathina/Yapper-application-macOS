@@ -75,27 +75,16 @@ struct RootView: View {
     private var mainView: some View {
         HStack(spacing: 0) {
             SidebarView()
-                .frame(width: M.sidebarWidth)
-                .frame(width: store.sidebarVisible ? M.sidebarWidth : 0, alignment: .leading)
-                .clipped()
-                .background(Palette.sidebar)
-                // Hairline divider at x = 335.5 (device pixel 671 @2x), inside the sidebar's last half point.
-                .overlay(alignment: .trailing) {
-                    Rectangle()
-                        .fill(Palette.divider)
-                        .frame(width: 1 / (NSScreen.main?.backingScaleFactor ?? 2))
+            Group {
+                switch store.page {
+                case .home: HomePage()
+                case .live: LivePage()
+                case .insights: InsightsPage()
                 }
-            ConversationView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Palette.content)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.content)
         }
-        .overlay(alignment: .top) {
-            // macOS 26 blurs content under the toolbar itself (toolbarTopEdge). Its header
-            // material would also lay a cool blue-grey tint over the warm window: an extra shade.
-            if #available(macOS 26.0, *) { EmptyView() }
-            else { TopEdgeBlur().frame(height: M.topBlurHeight) }
-        }
-        .overlay(alignment: .topLeading) { ToolbarControls() }
     }
 }
 
@@ -169,51 +158,6 @@ private struct UpdateBanner: View {
     }
 }
 
-/// Toolbar controls positioned to the measured centres (see Metrics.swift).
-private struct ToolbarControls: View {
-    @Environment(Store.self) private var store
-    @EnvironmentObject private var model: FlowModel
-
-    var body: some View {
-        GeometryReader { geo in
-            Button {
-                withAnimation(.smooth(duration: 0.3)) { store.sidebarVisible.toggle() }
-            } label: {
-                GlassGlyph(systemName: "sidebar.left")
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut("s", modifiers: [.control, .command])
-            .help(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
-            .accessibilityLabel(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
-            .position(M.sidebarToggleCenter)
-
-            // Starts an empty session beside the sidebar toggle.
-            Button {
-                withAnimation(.smooth(duration: 0.2)) { model.newSession() }
-            } label: {
-                GlassGlyph(systemName: "square.and.pencil")
-            }
-            .buttonStyle(.plain)
-            .help("New Session (⌘N)")
-            .accessibilityLabel("New Session")
-            .position(x: M.sidebarToggleCenter.x + M.glassButtonDiameter + 8, y: M.sidebarToggleCenter.y)
-
-            // Flips the main window to the settings pages in place (RootView shows the back button).
-            Button {
-                withAnimation(.smooth(duration: 0.28)) { store.showingSettings = true }
-            } label: {
-                GlassGlyph(systemName: "gearshape")
-            }
-                .buttonStyle(.plain)
-                .keyboardShortcut(",", modifiers: .command)
-                .help("Settings")
-                .accessibilityLabel("Settings")
-                .position(x: geo.size.width - M.settingsTrailingCenter, y: M.sidebarToggleCenter.y)
-        }
-        .frame(height: M.toolbarHeight)
-    }
-}
-
 private struct GlassGlyph: View {
     let systemName: String
     var body: some View {
@@ -248,7 +192,7 @@ struct VisualEffect: NSViewRepresentable {
 struct TopEdgeBlur: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = PassthroughEffectView()
-        v.appearance = NSAppearance(named: .darkAqua)   // the main window is always dark
+        v.appearance = NSAppearance(named: .aqua)   // the main window is light
         v.material = .headerView
         v.blendingMode = .withinWindow
         v.state = .active

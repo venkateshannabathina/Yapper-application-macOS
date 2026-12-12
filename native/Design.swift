@@ -5,20 +5,20 @@ import SwiftUI
 //
 // The settings window is dressed in the Siri recreation's own theme: it reuses `Palette`
 // (the measured Siri colours in Metrics.swift) and adds only the few card/control tones the
-// main window doesn't expose. Everything is dark and warm, like the Siri window.
+// main window doesn't expose. Everything is light and warm: off-white pages, white cards.
 
 enum Ink {
     static let page = Palette.content                 // #2B2929 — same as the conversation pane
     static let sidebar = Palette.sidebar              // #332B29 — same as the Siri sidebar
-    static let card = Palette.hex(0x343030)           // raised surface, one step above the page
-    static let control = Palette.hex(0x4A4442)        // soft button fill
-    static let controlHover = Palette.hex(0x544C4A)   // = Siri selection
-    static let selection = Palette.selection          // #544C4A — sidebar selection capsule
-    static let line = Color.white.opacity(0.06)       // hairline between rows
-    static let edge = Palette.divider                 // #514A49 — sidebar trailing hairline
-    static let text = Palette.hex(0xF2F1F0)
-    static let muted = Palette.hex(0x9A938F)          // secondary text, lifted for card contrast
-    static let danger = Palette.hex(0xFF6B5E)
+    static let card = Palette.hex(0xFFFFFF)           // white card on the warm page
+    static let control = Palette.hex(0xEDEAE4)        // soft button fill
+    static let controlHover = Palette.hex(0xE4E0D9)
+    static let selection = Palette.selection          // sidebar selection
+    static let line = Color.black.opacity(0.06)       // hairline between rows
+    static let edge = Palette.divider                 // sidebar trailing hairline
+    static let text = Palette.hex(0x1E1D1B)
+    static let muted = Palette.hex(0x7D7871)          // secondary text
+    static let danger = Palette.hex(0xC8443A)
 }
 
 // MARK: - Type (system font, matching the Siri window — no serif, no custom face)
@@ -103,7 +103,7 @@ struct SettingsCard<Content: View>: View {
             .background(Ink.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.04), lineWidth: 1)
+                    .strokeBorder(Palette.divider, lineWidth: 1)
             )
         }
     }

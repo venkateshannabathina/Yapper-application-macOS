@@ -61,7 +61,7 @@ struct ShortcutsSheet: View {
         }
         .frame(width: 600, height: 560)
         .background(Ink.page)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.light)
     }
 }
 

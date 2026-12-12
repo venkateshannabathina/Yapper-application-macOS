@@ -58,7 +58,7 @@ struct SettingsWindow: View {
         .ignoresSafeArea()
         .frame(minWidth: embedded ? nil : 760, minHeight: embedded ? nil : 520)
         .font(Type.ui(13))
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.light)
     }
 }
 
@@ -133,7 +133,7 @@ private struct SidebarItem: View {
             .frame(height: 34)
             .background {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(selected ? Ink.selection : (hovering ? Color.white.opacity(0.05) : .clear))
+                    .fill(selected ? Ink.selection : (hovering ? Color.black.opacity(0.04) : .clear))
             }
             .contentShape(Rectangle())
         }

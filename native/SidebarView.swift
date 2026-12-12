@@ -1,66 +1,128 @@
 import SwiftUI
 
-/// Your sessions, most recent first, grouped by when they were last used. Picking one shows its
-/// dictations; new dictations join it.
+/// The main window's sidebar: the Yapper logo, the three pages, and Settings at the bottom.
+/// The button beside the logo folds it to icons only; the hand (or the button) opens it again.
 struct SidebarView: View {
-    @EnvironmentObject private var model: FlowModel
-    @State private var deleting: DictationSession?
+    @Environment(Store.self) private var store
+    static let expandedWidth: CGFloat = 220
+    static let collapsedWidth: CGFloat = 68
 
-    private static let month: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("LLLL"); return f }()
-    private static let monthYear: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("LLLL yyyy"); return f }()
-
-    private static func section(for date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: Date())).day ?? 0
-        if days < 7 { return "Previous 7 Days" }
-        if days < 30 { return "Previous 30 Days" }
-        return (calendar.component(.year, from: date) == calendar.component(.year, from: Date()) ? month : monthYear).string(from: date)
-    }
-
-    private var sections: [(String, [DictationSession])] {
-        var order: [String] = [], groups: [String: [DictationSession]] = [:]
-        for session in model.sessions {
-            let title = Self.section(for: session.updated)
-            if groups[title] == nil { order.append(title) }
-            groups[title, default: []].append(session)
-        }
-        return order.map { ($0, groups[$0]!) }
-    }
+    private var expanded: Bool { store.sidebarVisible }
 
     var body: some View {
-        let current = model.currentSessionID
-        ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                // A new session that has no dictations yet still shows where you are.
-                if !model.sessions.contains(where: { $0.id == current }) {
-                    NewSessionRow().padding(.bottom, 6)
-                }
-                ForEach(sections, id: \.0) { section, items in
-                    Text(section)
-                        .font(Fonts.sectionHeader)
-                        .foregroundStyle(Palette.secondary)
-                        .padding(.leading, M.sectionHeaderX)
-                        .frame(width: M.rowWidth, height: M.sectionHeaderHeight, alignment: .topLeading)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(items) { session in
-                        SessionRow(session: session, selected: session.id == current, delete: { deleting = session })
-                            .onTapGesture { model.selectSession(session.id) }
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: M.toolbarHeight - 8)   // clear of the window's traffic lights
+            header.padding(.bottom, 18)
+            VStack(spacing: 4) {
+                ForEach(MainPage.allCases) { page in
+                    SidebarItem(title: page.title, symbol: page.symbol, selected: store.page == page, expanded: expanded) {
+                        store.page = page
                     }
                 }
             }
+            Spacer(minLength: 12)
+            Rectangle().fill(Palette.divider).frame(height: 1).padding(.horizontal, 6).padding(.bottom, 8)
+            SidebarItem(title: "Settings", symbol: "gearshape", selected: false, expanded: expanded) {
+                withAnimation(.smooth(duration: 0.28)) { store.showingSettings = true }
+            }
+            .keyboardShortcut(",", modifiers: .command)
+            .padding(.bottom, 14)
         }
-        .scrollIndicators(.visible)
-        .contentMargins(.bottom, 16, for: .scrollContent)
-        .contentMargins(.bottom, 16, for: .scrollIndicators)
-        .toolbarTopEdge()
-        .accessibilityLabel("Sessions")
-        .confirmationDialog("Delete this session?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { session in
-            Button("Delete \(session.entries.count == 1 ? "1 Dictation" : "\(session.entries.count) Dictations")", role: .destructive) { model.deleteSession(session.id) }
-        } message: { _ in
-            Text("Its dictations and summaries are removed from Yapper. This can't be undone.")
+        .padding(.horizontal, 12)
+        .frame(width: expanded ? Self.expandedWidth : Self.collapsedWidth, alignment: .leading)
+        .frame(maxHeight: .infinity)
+        .background(Palette.sidebar)
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(Palette.divider).frame(width: 1 / (NSScreen.main?.backingScaleFactor ?? 2))
         }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            if expanded {
+                logo
+                Text("Yapper").font(.system(size: 19, weight: .bold)).foregroundStyle(Palette.rowTitle)
+                Spacer(minLength: 0)
+                Button(action: toggle) {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(Palette.secondary)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("s", modifiers: [.control, .command])
+                .help("Hide Sidebar")
+                .accessibilityLabel("Hide Sidebar")
+            } else {
+                // Folded: the hand opens the sidebar again.
+                Button(action: toggle) {
+                    logo.frame(width: 44, height: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("s", modifiers: [.control, .command])
+                .help("Show Sidebar")
+                .accessibilityLabel("Show Sidebar")
+            }
+        }
+        .frame(height: 36)
+        .padding(.leading, expanded ? 6 : 0)
+    }
+
+    @ViewBuilder private var logo: some View {
+        if let logo = Self.logo {
+            Image(nsImage: logo).resizable().interpolation(.high)
+                .renderingMode(.template).foregroundStyle(Palette.rowTitle)
+                .frame(width: 28, height: 28)
+        } else {
+            Image(systemName: "hand.raised").font(.system(size: 20)).foregroundStyle(Palette.rowTitle)
+        }
+    }
+
+    private func toggle() { withAnimation(.smooth(duration: 0.25)) { store.sidebarVisible.toggle() } }
+
+    static let logo: NSImage? = {
+        let image = Bundle.main.url(forResource: "YapperLogo", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+        image?.isTemplate = true
+        return image
+    }()
+}
+
+/// One row: an icon, and its name while the sidebar is open. Selected rows sit on a soft fill.
+private struct SidebarItem: View {
+    let title: String
+    let symbol: String
+    let selected: Bool
+    let expanded: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .regular))
+                    .frame(width: 22)
+                if expanded {
+                    Text(title).font(.system(size: 14.5, weight: .medium)).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            }
+            .foregroundStyle(Palette.rowTitle)
+            .padding(.horizontal, 11)
+            .frame(width: expanded ? nil : 44, height: 38, alignment: expanded ? .leading : .center)
+            .frame(maxWidth: expanded ? .infinity : nil, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(selected ? Palette.selection : (hovering ? Palette.selection.opacity(0.55) : .clear))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(expanded ? "" : title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 
@@ -77,79 +139,5 @@ extension View {
         } else {
             self.contentMargins(.top, M.toolbarHeight, for: .scrollContent)   // pre-macOS 26
         }
-    }
-
-    /// Exact 13 pt preview line pitch on macOS 26+; tight line spacing before that.
-    @ViewBuilder func previewLineHeight() -> some View {
-        if #available(macOS 26.0, *) { self.lineHeight(.exact(points: 13)) } else { self.lineSpacing(-1) }
-    }
-}
-
-/// The selected row for a session that has nothing in it yet.
-private struct NewSessionRow: View {
-    var body: some View {
-        RowLayout(title: "New Session", subtitle: "Dictate to start", selected: true)
-    }
-}
-
-private struct SessionRow: View {
-    let session: DictationSession
-    let selected: Bool
-    let delete: () -> Void
-
-    /// The latest assistant summary when there is one, otherwise how much is in it and when.
-    private var subtitle: String {
-        if let summary = session.entries.first(where: { $0.reply != nil })?.reply?.summary { return summary }
-        let count = session.entries.count == 1 ? "1 dictation" : "\(session.entries.count) dictations"
-        return "\(count) · \(session.updated.formatted(date: .abbreviated, time: .shortened))"
-    }
-
-    var body: some View {
-        RowLayout(title: session.title, subtitle: subtitle, selected: selected)
-            .contextMenu {
-                Button("Copy Session") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(session.entries.reversed().map(\.text).joined(separator: "\n\n"), forType: .string)
-                }
-                Divider()
-                Button("Delete Session…", role: .destructive, action: delete)
-            }
-    }
-}
-
-private struct RowLayout: View {
-    let title: String
-    let subtitle: String
-    let selected: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: M.titleSubtitleSpacing) {
-            Text(title)
-                .font(Fonts.rowTitle)
-                .foregroundStyle(Palette.rowTitle)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(subtitle)
-                .font(Fonts.rowSubtitle)
-                .foregroundStyle(Palette.secondary)
-                .lineLimit(2)
-                .truncationMode(.tail)
-                .previewLineHeight()
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, M.textInset)
-        .frame(width: M.cellWidth, height: M.conversationRowHeight, alignment: .leading)
-        .background {
-            if selected {
-                RoundedRectangle(cornerRadius: M.selectionRadius, style: .continuous)
-                    .fill(Palette.selection)
-            }
-        }
-        .padding(.leading, M.cellInset)
-        .frame(width: M.rowWidth, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }

@@ -58,21 +58,21 @@ enum Palette {
     static func hex(_ v: UInt32) -> Color {
         Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
     }
-    // True sRGB values: reference pixels inverted through this display's measured colour transform.
-    static let sidebar = hex(0x332B29)
-    static let content = hex(0x2B2929)
-    static let divider = hex(0x514A49)
-    static let selection = hex(0x544C4A)
-    static let bubble = hex(0x3A3A3A)
-    static let chip = hex(0x383434)
-    static let bullet = hex(0x676666)
-    static let rowTitle = hex(0xFFFEFF)
-    static let secondary = hex(0x847F7D)
-    static let answerText = hex(0xE1E1E1)
-    static let bubbleText = hex(0xE4E4E4)
-    static let chipText = hex(0xA9A8A8)
-    static let footerText = hex(0xA8A6A6)
-    static let toolbarGlyph = hex(0xE6E4E4)
+    // A light, warm palette: off-white sidebar and page, near-black text.
+    static let sidebar = hex(0xF4F2EE)
+    static let content = hex(0xFBFAF8)
+    static let divider = hex(0xE6E2DC)
+    static let selection = hex(0xEAE6DF)
+    static let bubble = hex(0xEFECE7)
+    static let chip = hex(0xEFECE7)
+    static let bullet = hex(0xB5B0AA)
+    static let rowTitle = hex(0x1E1D1B)
+    static let secondary = hex(0x8A857E)
+    static let answerText = hex(0x262523)
+    static let bubbleText = hex(0x262523)
+    static let chipText = hex(0x6E6963)
+    static let footerText = hex(0x8A857E)
+    static let toolbarGlyph = hex(0x3A3836)
 }
 
 enum Fonts {
