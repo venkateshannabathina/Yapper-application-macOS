@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The main window's sidebar: the Yapper logo, the three pages, and Settings at the bottom.
-/// The button beside the logo folds it to icons only; the hand (or the button) opens it again.
+/// The button beside the traffic lights (RootView) folds it to icons only and opens it again.
 struct SidebarView: View {
     @Environment(Store.self) private var store
     static let expandedWidth: CGFloat = 220
@@ -11,7 +11,7 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: M.toolbarHeight - 8)   // clear of the window's traffic lights
+            Color.clear.frame(height: M.toolbarHeight + 6)   // below the traffic lights and the sidebar button
             header.padding(.bottom, 18)
             VStack(spacing: 4) {
                 ForEach(MainPage.allCases) { page in
@@ -31,42 +31,19 @@ struct SidebarView: View {
         .padding(.horizontal, 12)
         .frame(width: expanded ? Self.expandedWidth : Self.collapsedWidth, alignment: .leading)
         .frame(maxHeight: .infinity)
-        .background(Palette.sidebar)
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(Palette.divider).frame(width: 1 / (NSScreen.main?.backingScaleFactor ?? 2))
-        }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
+            logo
             if expanded {
-                logo
                 Text("Yapper").font(.system(size: 19, weight: .bold)).foregroundStyle(Palette.rowTitle)
-                Spacer(minLength: 0)
-                Button(action: toggle) {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(Palette.secondary)
-                        .frame(width: 30, height: 30)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("s", modifiers: [.control, .command])
-                .help("Hide Sidebar")
-                .accessibilityLabel("Hide Sidebar")
-            } else {
-                // Folded: the hand opens the sidebar again.
-                Button(action: toggle) {
-                    logo.frame(width: 44, height: 36).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("s", modifiers: [.control, .command])
-                .help("Show Sidebar")
-                .accessibilityLabel("Show Sidebar")
             }
         }
-        .frame(height: 36)
+        .frame(width: expanded ? nil : 44, height: 36, alignment: expanded ? .leading : .center)
         .padding(.leading, expanded ? 6 : 0)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Yapper")
     }
 
     @ViewBuilder private var logo: some View {
@@ -78,8 +55,6 @@ struct SidebarView: View {
             Image(systemName: "hand.raised").font(.system(size: 20)).foregroundStyle(Palette.rowTitle)
         }
     }
-
-    private func toggle() { withAnimation(.smooth(duration: 0.25)) { store.sidebarVisible.toggle() } }
 
     static let logo: NSImage? = {
         let image = Bundle.main.url(forResource: "YapperLogo", withExtension: "png").flatMap { NSImage(contentsOf: $0) }

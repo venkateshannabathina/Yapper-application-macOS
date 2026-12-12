@@ -75,6 +75,7 @@ struct RootView: View {
     private var mainView: some View {
         HStack(spacing: 0) {
             SidebarView()
+            // The page sits on the sidebar's colour as a rounded panel.
             Group {
                 switch store.page {
                 case .home: HomePage()
@@ -84,6 +85,26 @@ struct RootView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Palette.content)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.divider, lineWidth: 1))
+            .padding(.top, M.toolbarHeight)
+            .padding([.trailing, .bottom], 8)
+        }
+        .background(Palette.sidebar)
+        // Beside the traffic lights: folds the sidebar to icons and opens it again.
+        .overlay(alignment: .topLeading) {
+            Button { withAnimation(.smooth(duration: 0.25)) { store.sidebarVisible.toggle() } } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(Palette.toolbarGlyph)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("s", modifiers: [.control, .command])
+            .help(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
+            .accessibilityLabel(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
+            .position(x: 96, y: M.toolbarHeight / 2)
         }
     }
 }

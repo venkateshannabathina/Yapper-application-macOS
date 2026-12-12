@@ -83,7 +83,7 @@ struct MainPageScroll<Content: View>: View {
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: 760, alignment: .leading)
                 .padding(.horizontal, 44)
-                .padding(.top, 70)
+                .padding(.top, 36)
                 .padding(.bottom, 40)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
