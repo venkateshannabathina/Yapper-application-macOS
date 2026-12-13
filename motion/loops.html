@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yapper · motion loops</title>
+<!--
+  Three 12-second loops that show how to dictate with Yapper, drawn from the app's own parts:
+    hold       Hold fn and talk, let go to paste (a ChatGPT-style window)
+    handsfree  Double-tap fn, talk freely, click ✓ to finish (a Claude-style window)
+    live       Turn on Live dictate, double-tap the earbuds, the message sends and the reply is read aloud
+
+  Every frame is a pure function of time, like the onboarding clips (OnboardingClips.swift), so
+  render.js can step through it frame by frame. The pill, its tooltips and the island notice are
+  ports of BarSurface.swift / BarMotion.swift / IslandNotice.swift (same geometry, colours and
+  curves), drawn S times larger so they read in a small clip.
+
+  Open this file in a browser to watch the loops live over the clouds; render.js makes the MP4s.
+-->
+<style>
+@font-face { font-family: "Figtree"; src: url("../native/Assets/Figtree.ttf") format("truetype"); font-weight: 300 900; font-display: block; }
+/* The words people say are serif in Yapper (Apple's New York); Source Serif 4 stands in for it here. */
+@font-face { font-family: "Spoken"; src: url("fonts/SourceSerif4-Regular.woff2") format("woff2"); font-weight: 400; font-display: block; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: #101216; color: #fff; font-family: Figtree, system-ui, sans-serif; min-height: 100vh;
+       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; }
+body.capture { background: transparent; display: block; min-height: 0; }
+#frame { position: relative; width: 552px; height: 500px; flex: none; }
+body:not(.capture) #frame { zoom: 1.35; border-radius: 12px; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.45); }
+#sky { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+       background: linear-gradient(172deg, #4F8FE0, #A8CDF4); }
+body.capture #sky { display: none; }
+#stage { position: absolute; inset: 0; overflow: hidden; }
+#fx { position: absolute; inset: 0; width: 552px; height: 500px; pointer-events: none; }
+nav { display: flex; gap: 8px; }
+nav button { font: 600 13px Figtree; color: #fff; background: #23262d; border: 0; border-radius: 99px; padding: 8px 16px; cursor: pointer; }
+nav button.on { background: #fff; color: #15171C; }
+body.capture nav { display: none; }
+
+/* Captions on the sky: white Figtree with OnboardingTheme's readableOnSky shadow. */
+.caption { position: absolute; left: 0; right: 0; top: 19px; height: 30px; display: flex; align-items: center; justify-content: center;
+           gap: 0; font: 600 16.5px/30px Figtree; color: #fff; letter-spacing: -0.1px; white-space: nowrap;
+           text-shadow: 0 1px 6px rgba(11,35,80,.38); }
+.caption .check { display: inline-grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: #fff;
+                  margin: 0 5px; box-shadow: 0 1px 4px rgba(11,35,80,.25); }
+.caption .check svg { width: 11px; height: 11px; }
+/* OB.Keycap: white cap, heavier bottom edge; lit (held) = Yapper blue. Colours are set per frame. */
+.key { display: inline-block; font: 600 13.5px/20px Figtree; padding: 0 7px 1px; margin: 0 6px; border-radius: 5px;
+       border: 1px solid #CFC3B3; background: #fff; color: #15171C; text-shadow: none; min-width: 27px; text-align: center; }
+
+/* The chat window: a white surface with OnboardingTheme's shadow. */
+.win { position: absolute; left: 62px; top: 60px; width: 428px; height: 274px; border-radius: 14px; overflow: hidden; background: #fff;
+       box-shadow: 0 6px 16px rgba(10,30,70,.18), 0 0 0 0.5px rgba(10,30,70,.06); }
+.win .bar { position: relative; height: 34px; display: flex; align-items: center; padding: 0 13px; background: #F6F6F7; border-bottom: 1px solid #ECECEE; }
+.win .dots { display: flex; gap: 6px; }
+.win .dots i { width: 9px; height: 9px; border-radius: 50%; background: #DCDDE0; }
+.win .title { position: absolute; left: 0; right: 0; text-align: center; font: 600 13px/34px Figtree; color: #171F30; display: flex; justify-content: center; align-items: center; gap: 6px; }
+.win .title img { width: 15px; height: 15px; }
+.win .body { position: absolute; top: 34px; left: 0; right: 0; bottom: 0; }
+.win .empty { position: absolute; left: 0; right: 0; top: 0; height: 124px; display: flex; align-items: center; justify-content: center; gap: 9px;
+              font: 500 19px Figtree; color: #15171C; letter-spacing: -0.2px; }
+.win .chat { position: absolute; left: 0; right: 0; top: 0; height: 140px; padding: 14px 16px 0; }
+.win .user { margin-left: auto; width: fit-content; max-width: 300px; background: #F1F2F4; border-radius: 17px; padding: 7px 13px;
+             font: 400 13.5px/19px Figtree; color: #15171C; }
+.win .reply { margin-top: 11px; font: 400 13.5px/20px Figtree; color: #15171C; max-width: 380px; }
+.win .composer { position: absolute; left: 14px; right: 14px; bottom: 14px; background: #fff; border: 1px solid #E3E5E9;
+                 border-radius: 22px; padding: 11px 12px 9px 16px; box-shadow: 0 2px 8px rgba(15,20,30,.05); }
+.win .field { font: 400 14px/20px Figtree; color: #15171C; height: 40px; overflow: hidden; }
+.win .field .ph { color: #9AA3B2; }
+.win .caret { display: inline-block; width: 1.5px; height: 17px; background: #15171C; vertical-align: -3px; margin: 0 1px; }
+.win .tools { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+.win .plus { width: 28px; height: 28px; border-radius: 50%; border: 1px solid #E3E6EB; display: grid; place-items: center; }
+.win .plus svg { width: 13px; height: 13px; }
+.win .send { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; }
+.win .send svg { width: 15px; height: 15px; }
+
+/* Claude: a warmer window, a serif greeting, a rounded-square orange send button. */
+.win.claude .bar { background: #F3F1EC; border-bottom-color: #E9E5DC; }
+.win.claude .dots i { background: #D9D4CA; }
+.win.claude .body { background: #FAF9F5; }
+.win.claude .empty { font: 400 21px "Spoken", Georgia, serif; color: #2B2A27; letter-spacing: -0.3px; height: 118px; }
+.win.claude .empty img { width: 24px; height: 24px; }
+.win.claude .composer { border-radius: 16px; border-color: #E6E2D8; padding-top: 12px; }
+.win.claude .field { height: 60px; }
+.win.claude .send { border-radius: 9px; }
+
+/* What the person says: the app's spoken serif, on a white card that points at the pill. */
+.spoken { position: absolute; left: 50%; bottom: 87px; width: max-content; max-width: 500px; transform: translateX(-50%);
+          background: #fff; border-radius: 12px; padding: 8px 15px 9px; text-align: center;
+          font: 400 15px/20px "Spoken", Georgia, serif; color: #15171C;
+          box-shadow: 0 6px 16px rgba(10,30,70,.18); }
+.spoken::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 12px; height: 12px; background: #fff;
+                 transform: translateX(-50%) rotate(45deg); border-radius: 2px; }
+.spoken .w { position: relative; z-index: 1; }
+
+/* Live: the earbuds, tapped, then playing the reply. */
+.buds { position: absolute; width: 46px; height: 46px; left: 389px; top: 430px; border-radius: 50%; background: #fff;
+        box-shadow: 0 6px 16px rgba(10,30,70,.2); display: grid; place-items: center; }
+.buds svg { width: 30px; height: 30px; }
+.ripple { position: absolute; width: 46px; height: 46px; left: 389px; top: 430px; border-radius: 50%; border: 2px solid #fff; }
+.waves { position: absolute; left: 438px; top: 435px; width: 30px; height: 36px; }
+</style>
+</head>
+<body>
+<div id="frame">
+  <video id="sky" muted loop playsinline autoplay src="../native/Assets/OnboardingClouds.mp4"></video>
+  <div id="stage"></div>
+  <canvas id="fx"></canvas>
+</div>
+<nav>
+  <button data-scene="hold">Hold fn</button>
+  <button data-scene="handsfree">Hands-free</button>
+  <button data-scene="live">Live dictate</button>
+</nav>
+<script>
+"use strict";
+const params = new URLSearchParams(location.search);
+const CAPTURE = params.has("capture");
+const SCENE = params.get("scene") || "hold";
+if (CAPTURE) document.body.classList.add("capture");
+
+// Clip size in points (rendered @2x: 1104 × 1000, the onboarding sky video's size), loop length in
+// seconds (the clouds video loops every 12 s, so the background loops with the clip).
+const W = 552, H = 500, LOOP = 12;
+// The pill is drawn S times its real size, centred, its bottom edge fixed like the docked bar's.
+const S = 1.4, CX = 276, BOTTOM = 477;
+
+// ---------------------------------------------------------------------------------------------
+// Motion helpers: BarMotion.swift and OnboardingTheme.swift's ramp / hold / pop
+// ---------------------------------------------------------------------------------------------
+const clamp = x => Math.min(1, Math.max(0, x));
+const mix = (a, b, t) => a + (b - a) * t;
+function bezier(x, a, b, c, d) {
+  x = clamp(x);
+  if (x === 0 || x === 1) return x;
+  const co = (t, p, q) => { const s = 1 - t; return 3 * s * s * t * p + 3 * s * t * t * q + t * t * t; };
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (co(m, a, c) < x) lo = m; else hi = m; }
+  return co((lo + hi) / 2, b, d);
+}
+const growth = x => bezier(x, 0.05, 0.6, 0.4, 0.95);
+const easeB = x => bezier(x, 0.25, 0.1, 0.25, 1);
+const easeOut = x => bezier(x, 0, 0, 0.58, 1);
+const spring = x => { const t = clamp(x); return t >= 1 ? 1 : 1 - Math.exp(-7 * t) * (Math.cos(8 * t) + 7 / 8 * Math.sin(8 * t)); };
+const CURVES = { growth, ease: easeB, spring };
+function keyframes(p, keys, curve) {
+  for (let i = 1; i < keys.length; i++) if (p <= keys[i][0]) {
+    const [s, f] = keys[i - 1], [e, to] = keys[i];
+    return mix(f, to, curve(clamp((p - s) / (e - s))));
+  }
+  return keys[keys.length - 1][1];
+}
+const smooth = x => { const c = clamp(x); return c * c * (3 - 2 * c); };
+const ramp = (t, a, b) => smooth((t - a) / (b - a));
+const hold = (t, a, b, c, d) => ramp(t, a, b) * (1 - ramp(t, c, d));
+const inOut = x => { const c = clamp(x); return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2; };
+
+// Colours
+const hex = h => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255, 1];
+const blend = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const css = c => `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${c[3].toFixed(3)})`;
+const gray = (w, a = 1) => [w, w, w, a];
+
+// ---------------------------------------------------------------------------------------------
+// The pill: BarAppearance states and BarTransition (BarMotion.swift), in real points
+// ---------------------------------------------------------------------------------------------
+const ZERO = { length: 40, thickness: 8, darkness: 0, microphone: 0, ring: 0, waveform: 0, meterSpan: 0, actions: 0, spinner: 0 };
+const BAR = {
+  idle: { ...ZERO },
+  hover: { ...ZERO, length: 50, thickness: 30, darkness: 0.83, microphone: 1, ring: 1 },
+  recording: { ...ZERO, length: 102.5, thickness: 30, darkness: 1, waveform: 1, meterSpan: 1, actions: 1 },
+  hold: { ...ZERO, length: 60, thickness: 30, darkness: 1, waveform: 1, meterSpan: 1 },
+  processing: { ...ZERO, length: 84, thickness: 30, darkness: 1, waveform: 0.4, meterSpan: 1, spinner: 1 },
+  // RecordingBar.bubble(.bottom): the island notice's size (IslandNotice.size)
+  bubble: { ...ZERO, length: 367 * 30 / 38, thickness: 86 * 30 / 38, darkness: 1 },
+};
+const lerpBar = (a, b, t) => Object.fromEntries(Object.keys(ZERO).map(k => [k, mix(a[k], b[k], t)]));
+// keys: [{t, to, dur, curve, set}] in time order. `set` overrides the starting state, as
+// RecordingBar.beginRecordingAppearance does (no microphone or ring, waveform at once).
+function barAt(t, keys) {
+  let from = BAR.idle, goal = BAR.idle, start = -1, dur = 0.1, curve = growth;
+  for (const k of keys) {
+    if (k.t > t) break;
+    from = lerpBar(from, goal, curve(clamp((k.t - start) / dur)));
+    if (k.set) from = { ...from, ...k.set };
+    goal = BAR[k.to]; start = k.t; dur = k.dur ?? 0.1; curve = CURVES[k.curve ?? "growth"];
+  }
+  return lerpBar(from, goal, curve(clamp((t - start) / dur)));
+}
+
+// FlowBarEnvelope (AudioLevelMeter.swift): ten tapered marks, 0.85 / 0.15 smoothing at 60 Hz,
+// a staggered one-second wave. `level(t)` is a made-up speech level from the word timings.
+const FLOOR = Array.from({ length: 10 }, (_, i) => Math.max(1, 2 * (1 - Math.pow(i - 4.5, 2) / 48)));
+function envelope(level, start, t) {
+  let s = 0;
+  for (let n = Math.round(start * 60); n <= Math.floor(t * 60 + 1e-6); n++) s = Math.floor(100 * (0.85 * s + 0.15 * level(n / 60))) / 100;
+  const scale = Math.max(1, 5 * s);
+  const anchors = [[0, 1], [0.2, 1.2], [0.4, 1.5], [0.8, 1.1], [0.9, 1.3], [1, 1]];
+  return FLOOR.map((_, i) => {
+    const offset = i < 5 ? i : i - 10;
+    const phase = t - offset * 0.1, pos = phase - Math.floor(phase);
+    let wave = 1;
+    for (let j = 1; j < anchors.length; j++) if (pos <= anchors[j][0]) {
+      const [s0, a] = anchors[j - 1], [e0, b] = anchors[j], u = (pos - s0) / (e0 - s0);
+      wave = a + (b - a) * u * u * (3 - 2 * u); break;
+    }
+    return Math.max(1, 2 * (1 - Math.pow(i - 4.5, 2) / 48) * scale * wave);
+  });
+}
+
+// Word timings for a spoken line, and a speech level that follows them.
+function timeWords(text, start, pace = 1) {
+  let t = start;
+  return text.split(" ").map((w, i) => {
+    const core = w.replace(/[^\p{L}\p{N}']/gu, "");
+    const d = (0.12 + 0.04 * core.length) / pace;
+    const word = { w, i, start: t, end: t + d };
+    t += d + 0.045 / pace + (/[,.?!]$/.test(w) ? 0.2 / pace : 0);
+    return word;
+  });
+}
+function speechLevel(words) {
+  return t => {
+    for (const w of words) if (t >= w.start && t <= w.end) {
+      const shape = Math.sin(Math.PI * (t - w.start) / (w.end - w.start));
+      return 0.3 + 0.55 * Math.pow(Math.max(shape, 0), 0.6) * (0.85 + 0.15 * Math.sin(t * 41 + w.i * 2.3));
+    }
+    const first = words[0].start, last = words[words.length - 1].end;
+    return t > first && t < last ? 0.1 : 0.02;
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Drawing the pill (BarSurface.draw, bottom dock), its tooltips, the island notice and the pointer
+// ---------------------------------------------------------------------------------------------
+const fx = document.getElementById("fx");
+const DPR = CAPTURE ? 2 : Math.max(2, window.devicePixelRatio || 1) * 1.35;
+fx.width = W * DPR; fx.height = H * DPR;
+const ctx = fx.getContext("2d");
+const LIVE_RED = hex("#FA3532"), LIVE_RIM = [0.55, 0.08, 0.06, 1];
+const FIGTREE = "Figtree, sans-serif";
+const SF = '-apple-system, "SF Pro Text", Inter, "Helvetica Neue", sans-serif';
+
+// A point u along the bar from its centre, v up from the dock edge, in stage pixels.
+const P = (u, v) => [CX + u * S, BOTTOM - v * S];
+const rectUV = (u, v, len, th) => ({ x: CX + (u - len / 2) * S, y: BOTTOM - (v + th / 2) * S, w: len * S, h: th * S });
+const center = r => [r.x + r.w / 2, r.y + r.h / 2];
+
+function rrect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function capsule(r, fill, border, line = 0.8, corner = Infinity) {
+  if (r.w <= 0 || r.h <= 0) return;
+  const rad = Math.min(corner * S, Math.min(r.w, r.h) / 2);
+  ctx.fillStyle = css(fill); rrect(r.x, r.y, r.w, r.h, rad); ctx.fill();
+  if (border) {
+    const i = line * S / 2;
+    if (r.w - 2 * i <= 0 || r.h - 2 * i <= 0) return;
+    ctx.strokeStyle = css(border); ctx.lineWidth = line * S;
+    rrect(r.x + i, r.y + i, r.w - 2 * i, r.h - 2 * i, Math.max(0, rad - i)); ctx.stroke();
+  }
+}
+function polyline(pts, color, width) {
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]);
+  ctx.strokeStyle = css(color); ctx.lineWidth = width; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
+}
+
+const bodyOf = a => rectUV(0, a.thickness / 2 + 1, a.length, a.thickness);
+const buttonOffset = a => Math.max(0, Math.min(36, a.length / 2 - 11));
+const leftButton = a => rectUV(-buttonOffset(a), a.thickness / 2 + 1, 18 * a.actions, 18 * a.actions);
+const rightButton = a => rectUV(buttonOffset(a), a.thickness / 2 + 1, 18 * a.actions, 18 * a.actions);
+function ringRect(a) {
+  const size = 30 * a.ring;
+  const [x, y] = P(a.length / 2 + 2 + size / 2, a.thickness / 2 + 1);
+  return { x: x - size * S / 2, y: y - size * S / 2, w: size * S, h: size * S };
+}
+
+// o: { heights, liveTint, progress, notice, noticeAlpha, tooltip: {kind, alpha} }
+function drawBar(a, o) {
+  const body = bodyOf(a);
+  const g = clamp(a.darkness / 0.83), k = clamp((a.darkness - 0.83) / 0.17);
+  let rim = gray(1 - 0.69 * g - 0.153 * k, 0.5 + 0.5 * g);
+  let fill = gray(0.157 * (1 - k) * g, 0.55 + 0.45 * g);
+  const tint = clamp(o.liveTint || 0);
+  if (tint > 0.001) { fill = blend(fill, LIVE_RED, tint); rim = blend(rim, LIVE_RIM, tint); }
+  // A soft shadow so the pill sits on the sky, as the onboarding clips' pill does.
+  ctx.save();
+  ctx.shadowColor = `rgba(0,0,0,${(0.1 + 0.14 * g).toFixed(3)})`; ctx.shadowBlur = (4 + 10 * g) * S; ctx.shadowOffsetY = (1 + 3 * g) * S;
+  ctx.fillStyle = css(fill); rrect(body.x, body.y, body.w, body.h, Math.min(body.w, body.h) / 2); ctx.fill();
+  ctx.restore();
+  capsule(body, fill, rim, 1);
+
+  if (a.microphone > 0.001) drawMic(center(body), a.microphone);
+  if (a.ring > 0.001) drawRing(a);
+  if (a.waveform > 0.001 && o.heights) {
+    const stride = 4 * a.meterSpan;
+    o.heights.forEach((h, i) => {
+      const r = rectUV((i - 4.5) * stride - 7 * a.spinner, a.thickness / 2 + 1, 2 * Math.min(1, a.meterSpan + 0.25), Math.max(1, h));
+      capsule(r, gray(1, a.waveform), null, 0.8, 0.5);
+    });
+  }
+  if (a.actions > 0.001) {
+    const op = o.processing ? a.actions : Math.min(1, a.actions * 2);
+    const L = leftButton(a), R = rightButton(a);
+    capsule(L, [0.29, 0.27, 0.25, op], null); capsule(R, gray(1, op), null);
+    drawAction(center(L), false, a.actions, op); drawAction(center(R), true, a.actions, op);
+  }
+  if (a.spinner > 0.001) {
+    const [cx, cy] = P(29, a.thickness / 2 + 1);
+    for (let i = 0; i < 8; i++) {
+      const ang = i * Math.PI / 4, phase = i - (o.progress || 0) * 8;
+      const op = 0.15 + 0.85 * (1 - (phase - 8 * Math.floor(phase / 8)) / 8);
+      polyline([[cx + Math.cos(ang) * 3 * S, cy - Math.sin(ang) * 3 * S], [cx + Math.cos(ang) * 6 * S, cy - Math.sin(ang) * 6 * S]],
+               gray(1, op * a.spinner * 0.52), 1.5 * S);
+    }
+  }
+  if (o.notice && o.noticeAlpha > 0.001) {
+    // Clipped to the pill, so the growing shape reveals the content.
+    ctx.save();
+    rrect(body.x, body.y, body.w, body.h, Math.min(body.w, body.h) / 2); ctx.clip();
+    ctx.globalAlpha = o.noticeAlpha;
+    drawNotice(o.notice, body);
+    ctx.restore();
+  }
+  if (o.tooltip && o.tooltip.alpha > 0.001) drawTooltip(a, o.tooltip);
+}
+
+function drawMic([x, y], alpha) {
+  const Q = (dx, dy) => [x + dx * S, y - dy * S];          // AppKit's y-up offsets
+  const white = gray(1, alpha);
+  const c = Q(-2.5, 9);
+  capsule({ x: c[0], y: c[1], w: 5 * S, h: 10 * S }, white, null);
+  ctx.beginPath();
+  ctx.moveTo(...Q(-5, 0.5)); ctx.bezierCurveTo(...Q(-5, -6.5), ...Q(5, -6.5), ...Q(5, 0.5));
+  ctx.strokeStyle = css(white); ctx.lineWidth = 1.6 * S; ctx.lineCap = "round"; ctx.stroke();
+  polyline([Q(0, -4.5), Q(0, -8)], white, 1.6 * S);
+}
+function drawRing(a) {
+  const r = ringRect(a), al = a.ring, [cx, cy] = center(r);
+  const grad = ctx.createRadialGradient(cx, r.y + r.h + 4 * S, 0, cx, r.y + r.h + 4 * S, 12 * S);
+  grad.addColorStop(0, `rgba(0,0,0,${0.22 * al})`); grad.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.save(); ctx.translate(cx, r.y + r.h + 4 * S); ctx.scale(1, 1 / 3); ctx.translate(-cx, -(r.y + r.h + 4 * S));
+  ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(cx, r.y + r.h + 4 * S, 12 * S, 0, 2 * Math.PI); ctx.fill(); ctx.restore();
+  capsule(r, gray(0.18, al), gray(0.47, 0.8 * al), 1);
+  ctx.beginPath(); ctx.arc(cx, cy, 5.5 * al * S, 0, 2 * Math.PI);
+  ctx.strokeStyle = css(gray(1, al)); ctx.lineWidth = 1.6 * S; ctx.stroke();
+  // Live dictate: a red middle, like a record button.
+  ctx.beginPath(); ctx.arc(cx, cy, 2.8 * al * S, 0, 2 * Math.PI); ctx.fillStyle = css([...LIVE_RED.slice(0, 3), al]); ctx.fill();
+}
+function drawAction([x, y], check, scale, op) {
+  const Q = (dx, dy) => [x + dx * scale * S, y - dy * scale * S];
+  const color = gray(check ? 0.1 : 1, op);
+  if (check) polyline([Q(-4, 0), Q(-1.3, -3), Q(4.8, 3.6)], color, 1.5 * scale * S);
+  else { polyline([Q(-3, -3), Q(3, 3)], color, 1.5 * scale * S); polyline([Q(-3, 3), Q(3, -3)], color, 1.5 * scale * S); }
+}
+
+const TIP_TEXT = { dictate: "Dictate fn", secondary: "Live dictate", finish: "Finish and paste", cancel: "Cancel" };
+function drawTooltip(a, tip) {
+  const body = bodyOf(a);
+  const target = tip.kind === "secondary" ? ringRect(a) : tip.kind === "finish" ? rightButton(a) : tip.kind === "cancel" ? leftButton(a) : body;
+  ctx.font = `400 ${14 * S}px ${FIGTREE}`;
+  const text = TIP_TEXT[tip.kind];
+  const textW = ctx.measureText(text).width / S;
+  const w = Math.max(tip.kind === "dictate" ? 93 : tip.kind === "finish" ? 131 : 50, textW + 24) * S, h = 34 * S;
+  const [tx] = center(target);
+  const r = { x: tx - w / 2, y: Math.min(target.y, body.y) - 4 * S - h, w, h };
+  ctx.save(); ctx.globalAlpha = tip.alpha;
+  capsule(r, gray(0), gray(0.24), 1);
+  ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(text, r.x + r.w / 2, r.y + r.h / 2 + 0.5 * S);
+  ctx.restore();
+}
+
+// IslandNotice's .live layout, in Figma points from the banner's top-left (× 30/38, × S).
+function drawNotice(n, body) {
+  const k = 30 / 38 * S, nw = 367 * k, nh = 86 * k;
+  const ox = body.x + body.w / 2 - nw / 2, oy = body.y + body.h / 2 - nh / 2;
+  const F = (x, y) => [ox + x * k, oy + y * k];
+  const right = n.stop ? 289 : 343;
+  const fit = (text, size, weight, maxW) => {
+    ctx.font = `${weight} ${size * k}px ${SF}`;
+    if (ctx.measureText(text).width <= maxW) return text;
+    while (text.length > 1 && ctx.measureText(text + "…").width > maxW) text = text.slice(0, -1);
+    return text + "…";
+  };
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  const cap = fit(n.caption.toUpperCase(), 13, 400, (right - 30.7) * k);
+  ctx.fillStyle = n.on ? "#FA3532" : "#A4A4A9"; ctx.fillText(cap, ...F(30.7, 38.8));
+  const title = fit(n.title, 16, 400, (right - 30.7) * k);
+  ctx.fillStyle = "#fff"; ctx.fillText(title, ...F(30.7, 57.2));
+  if (n.stop) {
+    const [cx, cy] = F(323.3, 42.7);
+    ctx.beginPath(); ctx.arc(cx, cy, 52.16 / 2 * k, 0, 2 * Math.PI); ctx.fillStyle = "rgba(131,131,136,0.7)"; ctx.fill();
+    const d = 7.6 * k;
+    polyline([[cx - d, cy - d], [cx + d, cy + d]], gray(1), 2.5 * k); polyline([[cx - d, cy + d], [cx + d, cy - d]], gray(1), 2.5 * k);
+  }
+}
+
+// The macOS pointer (OnboardingClips.Pointer), tip at (x, y).
+function drawPointer(x, y, alpha, press = 0) {
+  if (alpha <= 0.001) return;
+  const s = 1.25 * (1 - 0.1 * press), w = 17 * s, h = 24 * s;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.moveTo(0, 0); ctx.lineTo(0, h * 0.86); ctx.lineTo(w * 0.27, h * 0.64); ctx.lineTo(w * 0.47, h); ctx.lineTo(w * 0.64, h * 0.93);
+  ctx.lineTo(w * 0.45, h * 0.58); ctx.lineTo(w * 0.86, h * 0.58); ctx.closePath();
+  ctx.shadowColor = "rgba(0,0,0,0.28)"; ctx.shadowBlur = 3; ctx.shadowOffsetY = 1.2;
+  ctx.fillStyle = "#000"; ctx.fill();
+  ctx.shadowColor = "transparent"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.lineJoin = "round"; ctx.stroke();
+  ctx.restore();
+}
+// A pointer path: from → to over [a, b], eased.
+const glide = (t, a, b, from, to) => { const p = inOut((t - a) / (b - a)); return [mix(from[0], to[0], p), mix(from[1], to[1], p)]; };
+
+// ---------------------------------------------------------------------------------------------
+// DOM parts: captions with keycaps, the chat windows, the spoken card, the earbuds
+// ---------------------------------------------------------------------------------------------
+const stage = document.getElementById("stage");
+function el(tag, cls, parent, html) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html != null) e.innerHTML = html;
+  (parent || stage).appendChild(e);
+  return e;
+}
+const ARROW = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>`;
+const PLUS = `<svg viewBox="0 0 24 24" fill="none" stroke="#6B7280" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`;
+const CHECK = `<svg viewBox="0 0 24 24" fill="none" stroke="#15171C" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 10 17 19 7"/></svg>`;
+const CLAUDE = `<img src="../native/Assets/OnboardingClaude.svg" alt="">`;
+const BUDS = `<svg viewBox="0 0 32 32">
+  <g fill="#15171C"><circle cx="9.6" cy="10.4" r="5.6"/><rect x="5.9" y="11" width="3.9" height="15" rx="1.95"/>
+  <circle cx="22.4" cy="10.4" r="5.6"/><rect x="22.2" y="11" width="3.9" height="15" rx="1.95"/></g>
+  <g fill="#8A90A0"><circle cx="11.3" cy="9.6" r="2"/><circle cx="20.7" cy="9.6" r="2"/></g></svg>`;
+
+const key = label => `<span class="key">${label}</span>`;
+const INK = hex("#15171C"), WHITE = hex("#ffffff"), BLUE = hex("#2F6FCA"), EDGE = hex("#CFC3B3");
+// OB.Keycap, lit (held) by `lit` 0…1.
+function setKey(k, lit) {
+  k.style.background = css(blend(WHITE, BLUE, lit));
+  k.style.color = css(blend(INK, WHITE, lit));
+  k.style.borderColor = css(blend(EDGE, BLUE, lit));
+  k.style.boxShadow = `0 ${(1.5 * (1 - lit)).toFixed(2)}px 0 ${css(EDGE)}, 0 0 ${(8 * lit).toFixed(1)}px rgba(47,111,202,${(0.55 * lit).toFixed(2)})`;
+  k.style.transform = `translateY(${(lit * 1.2).toFixed(2)}px)`;
+}
+function caption(html) { const c = el("div", "caption", stage, html); c.keys = [...c.querySelectorAll(".key")]; return c; }
+function showCaption(c, v) {
+  c.style.opacity = v.toFixed(3);
+  c.style.transform = `translateY(${((1 - v) * 5).toFixed(2)}px)`;
+}
+
+function chatWindow(kind) {
+  const w = el("div", "win " + kind);
+  const bar = el("div", "bar", w);
+  el("div", "dots", bar, "<i></i><i></i><i></i>");
+  el("div", "title", bar, kind === "claude" ? `${CLAUDE}Claude` : "ChatGPT");
+  const body = el("div", "body", w);
+  const empty = el("div", "empty", body, kind === "claude" ? `${CLAUDE}<span>How can I help you today?</span>` : "What can I help with?");
+  const chat = el("div", "chat", body);
+  const user = el("div", "user", chat);
+  const reply = el("div", "reply", chat);
+  const comp = el("div", "composer", body);
+  const field = el("div", "field", comp);
+  const text = el("span", "text", field);
+  const caret = el("span", "caret", field);
+  const ph = el("span", "ph", field, kind === "claude" ? "Reply to Claude…" : "Ask anything");
+  const tools = el("div", "tools", comp);
+  el("span", "plus", tools, PLUS);
+  const send = el("span", "send", tools, ARROW);
+  const accent = kind === "claude" ? hex("#D97757") : hex("#0D0D0D");
+  const off = kind === "claude" ? hex("#EFECE6") : hex("#ECEDEF"), offInk = kind === "claude" ? hex("#B3AEA4") : hex("#A9B0BC");
+  return {
+    w, empty, chat, user, reply, text, caret, ph, send,
+    // The composer: what's typed in it (opacity `shown`), a blinking caret, the send button lit by `ready`.
+    composer(t, str, shown, ready) {
+      text.textContent = shown > 0.001 ? str : "";
+      text.style.opacity = shown.toFixed(3);
+      ph.style.display = shown > 0.001 ? "none" : "inline";
+      caret.style.opacity = (t % 1) < 0.5 ? 1 : 0;
+      send.style.background = css(blend(off, accent, ready));
+      send.style.color = css(blend(offInk, WHITE, ready));
+    },
+  };
+}
+// A reply that streams in word by word.
+function streamWords(node, text) {
+  node.innerHTML = "";
+  return text.split(" ").map((w, i, all) => {
+    const s = el("span", "", node); s.textContent = w + (i < all.length - 1 ? " " : ""); return s;
+  });
+}
+function spokenCard(words) {
+  const c = el("div", "spoken");
+  c.spans = words.map((w, i) => {
+    const s = el("span", "w", c);
+    s.textContent = (i === 0 ? "“" : "") + w.w + (i === words.length - 1 ? "”" : "");
+    if (i < words.length - 1) c.appendChild(document.createTextNode(" "));
+    return s;
+  });
+  return c;
+}
+// The card shows over [a, b] and each word fades in as it's said.
+function showSpoken(c, words, t, a, b) {
+  const v = hold(t, a - 0.2, a, b, b + 0.25);
+  c.style.opacity = v.toFixed(3);
+  c.style.transform = `translateX(-50%) translateY(${((1 - v) * 6).toFixed(2)}px) scale(${(0.97 + 0.03 * v).toFixed(4)})`;
+  words.forEach((w, i) => { c.spans[i].style.opacity = (0.16 + 0.84 * ramp(t, w.start - 0.04, w.start + 0.1)).toFixed(3); });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scene 1 · Hold fn: hold the key, talk, let go to paste into ChatGPT, press Return to send
+// ---------------------------------------------------------------------------------------------
+function holdScene() {
+  const win = chatWindow("chatgpt");
+  const said = "Write a short thank-you note to my team for shipping on time.";
+  const answer = "Team, thank you! Shipping on time took real focus and a lot of late nights. I’m proud of what we built together.";
+  const words = timeWords(said, 1.05);
+  const speechEnd = words[words.length - 1].end;
+  const keyDown = 0.8, keyUp = speechEnd + 0.3, procAt = keyUp + 0.15, pasteAt = procAt + 0.62;
+  const ret = 7.35, sendAt = ret + 0.08, resetAt = 10.7;
+  const level = speechLevel(words);
+  const card = spokenCard(words);
+  const capHold = caption(`Hold ${key("fn")} and talk`);
+  const capPaste = caption(`Let go, and it’s typed for you`);
+  const capSend = caption(`Press ${key("return")} to send`);
+  const replyWords = streamWords(win.reply, answer);
+  win.user.textContent = said;
+  const keys = [
+    { t: keyDown, to: "hold", dur: 0.15, set: { microphone: 0, ring: 0, waveform: 1, meterSpan: 1 } },
+    { t: procAt, to: "processing" },
+    { t: pasteAt, to: "idle" },
+  ];
+  return t => {
+    showCaption(capHold, Math.max(1 - ramp(t, keyUp, keyUp + 0.25), ramp(t, 11.3, 11.6)));
+    showCaption(capPaste, hold(t, keyUp + 0.2, keyUp + 0.45, 6.65, 6.9));
+    showCaption(capSend, hold(t, 6.85, 7.1, resetAt, resetAt + 0.3));
+    setKey(capHold.keys[0], t < keyUp ? ramp(t, keyDown, keyDown + 0.08) : 1 - ramp(t, keyUp, keyUp + 0.1));
+    setKey(capSend.keys[0], hold(t, ret, ret + 0.06, ret + 0.18, ret + 0.3));
+    showSpoken(card, words, t, words[0].start, keyUp + 0.15);
+
+    // The window: empty → pasted → sent → answered → cleared for the next loop.
+    const pasted = t >= pasteAt && t < sendAt;
+    win.composer(t, said, pasted ? ramp(t, pasteAt, pasteAt + 0.08) : 0, pasted ? ramp(t, pasteAt + 0.05, pasteAt + 0.3) : 0);
+    const chatV = hold(t, sendAt, sendAt + 0.3, resetAt, resetAt + 0.4);
+    win.empty.style.opacity = (1 - ramp(t, sendAt - 0.05, sendAt + 0.15) + ramp(t, resetAt + 0.35, resetAt + 0.7)).toFixed(3);
+    win.chat.style.opacity = chatV.toFixed(3);
+    win.user.style.transform = `translateY(${((1 - ramp(t, sendAt, sendAt + 0.35)) * 70).toFixed(1)}px)`;
+    const streamA = sendAt + 0.6, per = 0.075;
+    replyWords.forEach((s, i) => { s.style.opacity = ramp(t, streamA + i * per, streamA + i * per + 0.12).toFixed(3); });
+
+    // The pill
+    const a = barAt(t, keys);
+    const heights = t < keyDown ? null : envelope(level, keyDown, Math.min(t, keyUp));
+    ctx.clearRect(0, 0, W, H);
+    drawBar(a, { heights, progress: Math.max(0, t - keyUp), processing: t >= keyUp });
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scene 2 · Hands-free: double-tap fn, talk with hands free, click ✓ to paste into Claude
+// ---------------------------------------------------------------------------------------------
+function handsFreeScene() {
+  const win = chatWindow("claude");
+  const said = "Add dark mode to the settings page, keep the layout the same, and write tests for every change.";
+  const words = timeWords(said, 1.7, 1.22);
+  const speechEnd = words[words.length - 1].end;
+  const tap1 = 0.85, tap2 = 1.12;
+  const ptrIn = speechEnd + 0.2, ptrAt = ptrIn + 0.65, click = ptrAt + 0.38, procAt = click + 0.15, pasteAt = procAt + 0.6;
+  const resetAt = 10.75;
+  const level = speechLevel(words);
+  const card = spokenCard(words);
+  const capTap = caption(`Double-tap ${key("fn")} for hands-free`);
+  capTap.keys = [capTap.querySelector(".key")];
+  const capTalk = caption(`Talk freely. No need to hold.`);
+  const capDone = caption(`Click <span class="check">${CHECK}</span> or tap ${key("fn")} to finish`);
+  const keys = [
+    { t: tap1, to: "hold", dur: 0.15, set: { microphone: 0, ring: 0, waveform: 1, meterSpan: 1 } },
+    { t: tap2, to: "recording", dur: 0.15 },
+    { t: procAt, to: "processing" },
+    { t: pasteAt, to: "idle" },
+  ];
+  const check = rightButton(BAR.recording), [chkX, chkY] = center(check);
+  return t => {
+    showCaption(capTap, Math.max(1 - ramp(t, 1.5, 1.75), ramp(t, 11.3, 11.6)));
+    showCaption(capTalk, hold(t, 1.7, 1.95, ptrIn - 0.1, ptrIn + 0.15));
+    showCaption(capDone, hold(t, ptrIn + 0.1, ptrIn + 0.35, resetAt, resetAt + 0.3));
+    setKey(capTap.keys[0], Math.max(hold(t, tap1, tap1 + 0.04, tap1 + 0.11, tap1 + 0.18), hold(t, tap2, tap2 + 0.04, tap2 + 0.11, tap2 + 0.18)));
+    setKey(capDone.keys[0], 0);
+    showSpoken(card, words, t, words[0].start, ptrAt - 0.3);
+
+    const pasted = t >= pasteAt;
+    win.composer(t, said, pasted ? ramp(t, pasteAt, pasteAt + 0.08) * (1 - ramp(t, resetAt, resetAt + 0.35)) : 0,
+                 pasted ? ramp(t, pasteAt + 0.05, pasteAt + 0.3) * (1 - ramp(t, resetAt, resetAt + 0.35)) : 0);
+    win.chat.style.opacity = 0;
+
+    const a = barAt(t, keys);
+    const heights = t < tap1 ? null : envelope(level, tap1, Math.min(t, click));
+    // The pointer comes in to ✓, its tooltip shows, a click finishes; then it drifts off.
+    const onTip = ramp(t, ptrAt, ptrAt + 0.12) * (1 - ramp(t, click, click + 0.12));
+    ctx.clearRect(0, 0, W, H);
+    drawBar(a, { heights, progress: Math.max(0, t - click), processing: t >= click, tooltip: { kind: "finish", alpha: onTip } });
+    let p = glide(t, ptrIn, ptrAt, [W + 30, H + 20], [chkX + 1, chkY + 1]);
+    if (t > click + 0.25) p = glide(t, click + 0.25, click + 0.95, [chkX + 1, chkY + 1], [chkX + 120, chkY + 70]);
+    const press = hold(t, click - 0.06, click, click + 0.06, click + 0.14);
+    drawPointer(p[0], p[1], ramp(t, ptrIn, ptrIn + 0.1) * (1 - ramp(t, click + 0.6, click + 0.95)), press);
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scene 3 · Live dictate: turn it on from the pill, double-tap the earbuds, ask, pause; it's sent
+// to ChatGPT and the reply is read aloud in the earphones
+// ---------------------------------------------------------------------------------------------
+function liveScene() {
+  const win = chatWindow("chatgpt");
+  const said = "ChatGPT, what can I cook with rice and eggs?";
+  const sent = "What can I cook with rice and eggs?";       // AgentRoute.parse drops the assistant's name
+  const answer = "Egg fried rice: scramble two eggs, add cold rice, soy sauce and spring onions, then stir-fry for five minutes.";
+  // Turning Live on: hover the pill, click the ring's red button; the pill blinks red twice and
+  // the island opens with "Live dictate on" (RecordingBar.setLive, Island.live).
+  const ptrIn = 0.15, ptrAt = 0.72, hoverAt = 0.52, click = 0.92, leave = 1.12;
+  const blinkAt = click, islandAt = click + 0.84 + 0.05, foldAt = islandAt + 1.6, folded = foldAt + 0.32;
+  const tap1 = 3.78, tap2 = 4.0, recAt = 4.18;
+  const words = timeWords(said, 4.38, 1.25);
+  const speechEnd = words[words.length - 1].end;
+  const stopAt = speechEnd + 1.4, procAt = stopAt + 0.15, pasteAt = procAt + 0.45, sendAt = pasteAt + 0.22;
+  const resetAt = 11.15;
+  const level = speechLevel(words);
+  const card = spokenCard(words);
+  const capOn = caption(`Turn on Live dictate`);
+  const capTap = caption(`Double-tap your earbuds`);
+  const capAsk = caption(`Ask, then pause`);
+  const capHear = caption(`It sends, and reads the reply to you`);
+  const replyWords = streamWords(win.reply, answer);
+  win.user.textContent = sent;
+  const buds = el("div", "buds", stage, BUDS);
+  const rip1 = el("div", "ripple"), rip2 = el("div", "ripple");
+  const waves = el("div", "waves", stage, `<svg viewBox="0 0 30 36" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round">
+      <path class="a1" d="M4 12.5c2.4 3 2.4 8 0 11"/><path class="a2" d="M10 8c4.6 5.6 4.6 14.4 0 20"/><path class="a3" d="M16 3.5c6.8 8.2 6.8 20.8 0 29"/></svg>`);
+  const arcs = [...waves.querySelectorAll("path")];
+  const keys = [
+    { t: hoverAt, to: "hover" },
+    { t: leave + 0.05, to: "idle" },
+    { t: islandAt, to: "bubble", dur: 0.55, curve: "spring" },
+    { t: foldAt, to: "idle", dur: 0.32, curve: "ease" },
+    { t: recAt, to: "recording", dur: 0.15, set: { microphone: 0, ring: 0, waveform: 1, meterSpan: 1 } },
+    { t: procAt, to: "processing" },
+    { t: pasteAt, to: "idle" },
+  ];
+  const ring = ringRect(BAR.hover), [ringX, ringY] = center(ring);
+  const notice = { on: true, caption: "Live dictate on", title: "Double-tap your earbuds to talk", stop: true };
+  return t => {
+    showCaption(capOn, Math.max(1 - ramp(t, foldAt - 0.25, foldAt), ramp(t, 11.5, 11.8)));
+    showCaption(capTap, hold(t, foldAt - 0.05, foldAt + 0.2, words[0].start - 0.1, words[0].start + 0.15));
+    showCaption(capAsk, hold(t, words[0].start + 0.1, words[0].start + 0.35, stopAt - 0.1, stopAt + 0.15));
+    showCaption(capHear, hold(t, stopAt + 0.1, stopAt + 0.35, resetAt, resetAt + 0.3));
+    showSpoken(card, words, t, words[0].start, stopAt);
+
+    // The earbuds: they come in once Live is on, take two taps, then play the reply.
+    const budsV = hold(t, foldAt - 0.2, foldAt + 0.15, resetAt + 0.1, resetAt + 0.45);
+    const tapPop = Math.max(hold(t, tap1, tap1 + 0.05, tap1 + 0.08, tap1 + 0.18), hold(t, tap2, tap2 + 0.05, tap2 + 0.08, tap2 + 0.18));
+    buds.style.opacity = budsV.toFixed(3);
+    buds.style.transform = `scale(${(0.9 + 0.1 * budsV - 0.08 * tapPop).toFixed(4)})`;
+    [[rip1, tap1], [rip2, tap2]].forEach(([r, at]) => {
+      const p = clamp((t - at) / 0.6);
+      r.style.opacity = (t >= at ? (1 - p) * 0.9 : 0).toFixed(3);
+      r.style.transform = `scale(${(1 + 0.75 * easeOut(p)).toFixed(4)})`;
+    });
+    const speaking = hold(t, sendAt + 0.5, sendAt + 0.7, resetAt - 0.1, resetAt + 0.2);
+    arcs.forEach((arc, i) => {
+      const beat = 0.5 + 0.5 * Math.sin((t - sendAt) * 7 - i * 1.1);
+      arc.style.opacity = (speaking * (0.35 + 0.65 * beat)).toFixed(3);
+    });
+
+    // The window: pasted, then sent at once (Live presses Return), then answered.
+    win.composer(t, sent, t >= pasteAt && t < sendAt ? 1 : 0, t >= pasteAt && t < sendAt ? 1 : 0);
+    win.empty.style.opacity = (1 - ramp(t, sendAt - 0.05, sendAt + 0.15) + ramp(t, resetAt + 0.35, resetAt + 0.7)).toFixed(3);
+    win.chat.style.opacity = hold(t, sendAt, sendAt + 0.3, resetAt, resetAt + 0.4).toFixed(3);
+    win.user.style.transform = `translateY(${((1 - ramp(t, sendAt, sendAt + 0.35)) * 70).toFixed(1)}px)`;
+    const streamA = sendAt + 0.35, per = 0.055;
+    replyWords.forEach((s, i) => { s.style.opacity = ramp(t, streamA + i * per, streamA + i * per + 0.12).toFixed(3); });
+
+    // The pill: red while Live is on (blinking twice as it starts), black while the island is open.
+    const a = barAt(t, keys);
+    let tint = 0;
+    if (t >= blinkAt && t < blinkAt + 0.84) tint = keyframes(clamp((t - blinkAt) / 0.84), [[0, 0], [0.14, 1], [0.36, 0.12], [0.57, 1], [0.79, 0.12], [1, 1]], easeB);
+    else if (t >= blinkAt + 0.84 && t < islandAt) tint = 1;
+    else if (t >= islandAt && t < folded) tint = 1 - easeB((t - islandAt) / 0.2);
+    else if (t >= folded) tint = easeB((t - folded) / 0.2) * (1 - easeB((t - resetAt) / 0.4));
+    const noticeAlpha = t < islandAt || t > foldAt + 0.1 ? 0 : t < foldAt ? easeOut((t - islandAt - 0.08) / 0.2) : 1 - clamp((t - foldAt) / 0.1);
+    const heights = t < recAt ? null : envelope(level, recAt, Math.min(t, stopAt));
+    const onRing = ramp(t, ptrAt - 0.02, ptrAt + 0.1) * (1 - ramp(t, click, click + 0.12));
+    ctx.clearRect(0, 0, W, H);
+    drawBar(a, { heights, liveTint: tint, progress: Math.max(0, t - stopAt), processing: t >= stopAt && t < pasteAt + 0.2,
+                 notice, noticeAlpha, tooltip: { kind: "secondary", alpha: onRing } });
+    let p = glide(t, ptrIn, ptrAt, [W + 30, H - 60], [ringX + 1, ringY + 1]);
+    if (t > leave) p = glide(t, leave, leave + 0.6, [ringX + 1, ringY + 1], [ringX + 110, ringY + 90]);
+    const press = hold(t, click - 0.06, click, click + 0.06, click + 0.14);
+    drawPointer(p[0], p[1], ramp(t, ptrIn, ptrIn + 0.1) * (1 - ramp(t, leave + 0.3, leave + 0.6)), press);
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Running: live in the browser, or one frame at a time for render.js
+// ---------------------------------------------------------------------------------------------
+const SCENES = { hold: holdScene, handsfree: handsFreeScene, live: liveScene };
+ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+const frame = (SCENES[SCENE] || holdScene)();
+window.renderAt = t => frame(((t % LOOP) + LOOP) % LOOP);
+window.ready = Promise.all([
+  document.fonts.load(`400 14px Figtree`), document.fonts.load(`600 14px Figtree`), document.fonts.load(`500 14px Figtree`), document.fonts.load(`400 15px Spoken`),
+  ...[...document.images].map(img => img.decode().catch(() => {})),
+]).then(() => document.fonts.ready);
+
+if (!CAPTURE) {
+  document.querySelectorAll("nav button").forEach(b => {
+    b.classList.toggle("on", b.dataset.scene === SCENE);
+    b.onclick = () => { location.search = "?scene=" + b.dataset.scene; };
+  });
+  const sky = document.getElementById("sky");
+  const t0 = performance.now();
+  const tick = () => {
+    // Follow the clouds video's clock when it plays, so the clip and the sky loop together.
+    const t = sky.readyState >= 2 && !sky.paused ? sky.currentTime : (performance.now() - t0) / 1000;
+    window.renderAt(t);
+    requestAnimationFrame(tick);
+  };
+  window.ready.then(tick);
+} else {
+  window.ready.then(() => window.renderAt(0));
+}
+</script>
+</body>
+</html>
