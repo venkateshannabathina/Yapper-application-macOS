@@ -9,15 +9,16 @@ on Yapper's sky with the drifting clouds.
 | `out/yapper-hands-free.mp4` | Double-tap **fn**, talk with hands free into a Claude-style window, click **✓** (or tap fn) to finish and paste. |
 | `out/yapper-live-dictate.mp4` | Turn on Live dictate from the pill's red button: the pill blinks red and the island says "Live dictate on". Double-tap the earbuds, ask "ChatGPT, …", pause. The message is sent and the reply plays in the earphones. |
 
-Each one is 1104 × 1000 (the onboarding clip size, 552 × 500 points at 2x), 60 fps, H.264, silent.
-Each loops without a seam, sky included: the clouds video (`native/Assets/OnboardingClouds.mp4`) is
-also 12 s long.
+Each one is 1920 × 1200 (16:10; the layout is 960 × 600 points, rendered at 2x), 60 fps, H.264,
+silent. Each loops without a seam, sky included: the clouds video
+(`native/Assets/OnboardingClouds.mp4`) is also 12 s long. It's 1104 × 1000, so it's scaled up to
+cover the frame and cropped to its middle.
 
 ## What's drawn from where
 
 - **Pill.** Ported from `BarSurface.swift` and `BarMotion.swift`: the same states (resting, hover,
   hold, hands-free, processing), sizes, colours, growth curve, waveform envelope and spinner. It's
-  drawn 1.4 times its real size so it reads in a small clip.
+  drawn 1.75 times its real size so it reads in the clip.
 - **Tooltips and island.** The tooltips ("Live dictate", "Finish and paste") and the "Live dictate
   on" island copy `BarSurface` and `IslandNotice.swift`. That includes the spring as the island
   opens and Live's two red blinks (`RecordingBar.blink`).

@@ -19,7 +19,10 @@ const path = require("path");
 const here = __dirname;
 const out = path.join(here, "out");
 const clouds = path.join(here, "..", "native", "Assets", "OnboardingClouds.mp4");
-const LOOP = 12, W = 552, H = 500, SCALE = 2;
+const LOOP = 12, W = 960, H = 600, SCALE = 2;          // 1920 × 1200 (16:10)
+// The clouds video is 1104 × 1000: scaled to cover the frame and cropped to its middle, as
+// object-fit: cover does in loops.html.
+const SKY = `scale=${W * SCALE}:-2:flags=lanczos,crop=${W * SCALE}:${H * SCALE}`;
 
 const args = process.argv.slice(2);
 let fps = 60, still = null;
@@ -56,7 +59,7 @@ const NAMES = { hold: "yapper-hold-fn", handsfree: "yapper-hands-free", live: "y
       await shot(still, fg);
       // The same sky moment the video would show.
       execFileSync("ffmpeg", ["-v", "error", "-y", "-ss", String(still % LOOP), "-i", clouds, "-i", fg,
-        "-filter_complex", "[0:v][1:v]overlay=0:0:format=auto", "-frames:v", "1", file]);
+        "-filter_complex", `[0:v]${SKY}[sky];[sky][1:v]overlay=0:0:format=auto`, "-frames:v", "1", file]);
       fs.rmSync(fg);
       console.log(file);
       continue;
@@ -75,7 +78,7 @@ const NAMES = { hold: "yapper-hold-fn", handsfree: "yapper-hands-free", live: "y
     execFileSync("ffmpeg", ["-v", "error", "-y",
       "-stream_loop", "1", "-i", clouds,
       "-framerate", String(fps), "-i", path.join(frames, "%05d.png"),
-      "-filter_complex", `[0:v]fps=${fps},setpts=PTS-STARTPTS[sky];[sky][1:v]overlay=0:0:format=auto,format=yuv420p`,
+      "-filter_complex", `[0:v]fps=${fps},${SKY},setpts=PTS-STARTPTS[sky];[sky][1:v]overlay=0:0:format=auto,format=yuv420p`,
       "-frames:v", String(count), "-c:v", "libx264", "-preset", "slow", "-crf", "18",
       "-profile:v", "high", "-tag:v", "avc1", "-movflags", "+faststart", "-an", file]);
     fs.rmSync(frames, { recursive: true, force: true });

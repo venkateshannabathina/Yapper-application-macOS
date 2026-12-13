@@ -13,7 +13,7 @@
   Every frame is a pure function of time, like the onboarding clips (OnboardingClips.swift), so
   render.js can step through it frame by frame. The pill, its tooltips and the island notice are
   ports of BarSurface.swift / BarMotion.swift / IslandNotice.swift (same geometry, colours and
-  curves), drawn S times larger so they read in a small clip.
+  curves), drawn S times larger so they read in the clip.
 
   Open this file in a browser to watch the loops live over the clouds; render.js makes the MP4s.
 -->
@@ -26,80 +26,80 @@ html, body { margin: 0; }
 body { background: #101216; color: #fff; font-family: Figtree, system-ui, sans-serif; min-height: 100vh;
        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; }
 body.capture { background: transparent; display: block; min-height: 0; }
-#frame { position: relative; width: 552px; height: 500px; flex: none; }
-body:not(.capture) #frame { zoom: 1.35; border-radius: 12px; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.45); }
+#frame { position: relative; width: 960px; height: 600px; flex: none; }
+body:not(.capture) #frame { border-radius: 12px; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.45); }
 #sky { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
        background: linear-gradient(172deg, #4F8FE0, #A8CDF4); }
 body.capture #sky { display: none; }
 #stage { position: absolute; inset: 0; overflow: hidden; }
-#fx { position: absolute; inset: 0; width: 552px; height: 500px; pointer-events: none; }
+#fx { position: absolute; inset: 0; width: 960px; height: 600px; pointer-events: none; }
 nav { display: flex; gap: 8px; }
 nav button { font: 600 13px Figtree; color: #fff; background: #23262d; border: 0; border-radius: 99px; padding: 8px 16px; cursor: pointer; }
 nav button.on { background: #fff; color: #15171C; }
 body.capture nav { display: none; }
 
 /* Captions on the sky: white Figtree with OnboardingTheme's readableOnSky shadow. */
-.caption { position: absolute; left: 0; right: 0; top: 19px; height: 30px; display: flex; align-items: center; justify-content: center;
-           gap: 0; font: 600 16.5px/30px Figtree; color: #fff; letter-spacing: -0.1px; white-space: nowrap;
-           text-shadow: 0 1px 6px rgba(11,35,80,.38); }
-.caption .check { display: inline-grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: #fff;
-                  margin: 0 5px; box-shadow: 0 1px 4px rgba(11,35,80,.25); }
-.caption .check svg { width: 11px; height: 11px; }
+.caption { position: absolute; left: 0; right: 0; top: 24px; height: 40px; display: flex; align-items: center; justify-content: center;
+           gap: 0; font: 600 21px/40px Figtree; color: #fff; letter-spacing: -0.15px; white-space: nowrap;
+           text-shadow: 0 1px 7px rgba(11,35,80,.38); }
+.caption .check { display: inline-grid; place-items: center; width: 27px; height: 27px; border-radius: 50%; background: #fff;
+                  margin: 0 7px; box-shadow: 0 1px 5px rgba(11,35,80,.25); }
+.caption .check svg { width: 14px; height: 14px; }
 /* OB.Keycap: white cap, heavier bottom edge; lit (held) = Yapper blue. Colours are set per frame. */
-.key { display: inline-block; font: 600 13.5px/20px Figtree; padding: 0 7px 1px; margin: 0 6px; border-radius: 5px;
-       border: 1px solid #CFC3B3; background: #fff; color: #15171C; text-shadow: none; min-width: 27px; text-align: center; }
+.key { display: inline-block; font: 600 17px/26px Figtree; padding: 0 9px 1px; margin: 0 8px; border-radius: 6.5px;
+       border: 1px solid #CFC3B3; background: #fff; color: #15171C; text-shadow: none; min-width: 35px; text-align: center; }
 
 /* The chat window: a white surface with OnboardingTheme's shadow. */
-.win { position: absolute; left: 62px; top: 60px; width: 428px; height: 274px; border-radius: 14px; overflow: hidden; background: #fff;
-       box-shadow: 0 6px 16px rgba(10,30,70,.18), 0 0 0 0.5px rgba(10,30,70,.06); }
-.win .bar { position: relative; height: 34px; display: flex; align-items: center; padding: 0 13px; background: #F6F6F7; border-bottom: 1px solid #ECECEE; }
-.win .dots { display: flex; gap: 6px; }
-.win .dots i { width: 9px; height: 9px; border-radius: 50%; background: #DCDDE0; }
-.win .title { position: absolute; left: 0; right: 0; text-align: center; font: 600 13px/34px Figtree; color: #171F30; display: flex; justify-content: center; align-items: center; gap: 6px; }
-.win .title img { width: 15px; height: 15px; }
-.win .body { position: absolute; top: 34px; left: 0; right: 0; bottom: 0; }
-.win .empty { position: absolute; left: 0; right: 0; top: 0; height: 124px; display: flex; align-items: center; justify-content: center; gap: 9px;
-              font: 500 19px Figtree; color: #15171C; letter-spacing: -0.2px; }
-.win .chat { position: absolute; left: 0; right: 0; top: 0; height: 140px; padding: 14px 16px 0; }
-.win .user { margin-left: auto; width: fit-content; max-width: 300px; background: #F1F2F4; border-radius: 17px; padding: 7px 13px;
-             font: 400 13.5px/19px Figtree; color: #15171C; }
-.win .reply { margin-top: 11px; font: 400 13.5px/20px Figtree; color: #15171C; max-width: 380px; }
-.win .composer { position: absolute; left: 14px; right: 14px; bottom: 14px; background: #fff; border: 1px solid #E3E5E9;
-                 border-radius: 22px; padding: 11px 12px 9px 16px; box-shadow: 0 2px 8px rgba(15,20,30,.05); }
-.win .field { font: 400 14px/20px Figtree; color: #15171C; height: 40px; overflow: hidden; }
+.win { position: absolute; left: 180px; top: 78px; width: 600px; height: 330px; border-radius: 18px; overflow: hidden; background: #fff;
+       box-shadow: 0 7.5px 20px rgba(10,30,70,.18), 0 0 0 0.5px rgba(10,30,70,.06); }
+.win .bar { position: relative; height: 42px; display: flex; align-items: center; padding: 0 16px; background: #F6F6F7; border-bottom: 1px solid #ECECEE; }
+.win .dots { display: flex; gap: 8px; }
+.win .dots i { width: 11px; height: 11px; border-radius: 50%; background: #DCDDE0; }
+.win .title { position: absolute; left: 0; right: 0; text-align: center; font: 600 16px/42px Figtree; color: #171F30; display: flex; justify-content: center; align-items: center; gap: 8px; }
+.win .title img { width: 19px; height: 19px; }
+.win .body { position: absolute; top: 42px; left: 0; right: 0; bottom: 0; }
+.win .empty { position: absolute; left: 0; right: 0; top: 0; height: 148px; display: flex; align-items: center; justify-content: center; gap: 11px;
+              font: 500 24px Figtree; color: #15171C; letter-spacing: -0.25px; }
+.win .chat { position: absolute; left: 0; right: 0; top: 0; height: 150px; padding: 16px 20px 0; }
+.win .user { margin-left: auto; width: fit-content; max-width: 548px; background: #F1F2F4; border-radius: 21px; padding: 9px 16px;
+             font: 400 17px/24px Figtree; color: #15171C; }
+.win .reply { margin-top: 12px; font: 400 17px/25px Figtree; color: #15171C; max-width: 540px; }
+.win .composer { position: absolute; left: 18px; right: 18px; bottom: 18px; background: #fff; border: 1px solid #E3E5E9;
+                 border-radius: 28px; padding: 14px 15px 11px 20px; box-shadow: 0 2.5px 10px rgba(15,20,30,.05); }
+.win .field { font: 400 17px/25px Figtree; color: #15171C; height: 50px; overflow: hidden; }
 .win .field .ph { color: #9AA3B2; }
-.win .caret { display: inline-block; width: 1.5px; height: 17px; background: #15171C; vertical-align: -3px; margin: 0 1px; }
-.win .tools { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
-.win .plus { width: 28px; height: 28px; border-radius: 50%; border: 1px solid #E3E6EB; display: grid; place-items: center; }
-.win .plus svg { width: 13px; height: 13px; }
-.win .send { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; }
-.win .send svg { width: 15px; height: 15px; }
+.win .caret { display: inline-block; width: 2px; height: 21px; background: #15171C; vertical-align: -4px; margin: 0 1px; }
+.win .tools { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+.win .plus { width: 35px; height: 35px; border-radius: 50%; border: 1px solid #E3E6EB; display: grid; place-items: center; }
+.win .plus svg { width: 16px; height: 16px; }
+.win .send { width: 37px; height: 37px; border-radius: 50%; display: grid; place-items: center; }
+.win .send svg { width: 18px; height: 18px; }
 
 /* Claude: a warmer window, a serif greeting, a rounded-square orange send button. */
 .win.claude .bar { background: #F3F1EC; border-bottom-color: #E9E5DC; }
 .win.claude .dots i { background: #D9D4CA; }
 .win.claude .body { background: #FAF9F5; }
-.win.claude .empty { font: 400 21px "Spoken", Georgia, serif; color: #2B2A27; letter-spacing: -0.3px; height: 118px; }
-.win.claude .empty img { width: 24px; height: 24px; }
-.win.claude .composer { border-radius: 16px; border-color: #E6E2D8; padding-top: 12px; }
-.win.claude .field { height: 60px; }
-.win.claude .send { border-radius: 9px; }
+.win.claude .empty { font: 400 26px "Spoken", Georgia, serif; color: #2B2A27; letter-spacing: -0.35px; height: 136px; }
+.win.claude .empty img { width: 30px; height: 30px; }
+.win.claude .composer { border-radius: 20px; border-color: #E6E2D8; padding-top: 15px; }
+.win.claude .field { height: 62px; }
+.win.claude .send { border-radius: 11px; }
 
 /* What the person says: the app's spoken serif, on a white card that points at the pill. */
-.spoken { position: absolute; left: 50%; bottom: 87px; width: max-content; max-width: 500px; transform: translateX(-50%);
-          background: #fff; border-radius: 12px; padding: 8px 15px 9px; text-align: center;
-          font: 400 15px/20px "Spoken", Georgia, serif; color: #15171C;
-          box-shadow: 0 6px 16px rgba(10,30,70,.18); }
-.spoken::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 12px; height: 12px; background: #fff;
-                 transform: translateX(-50%) rotate(45deg); border-radius: 2px; }
+.spoken { position: absolute; left: 50%; bottom: 100px; width: max-content; max-width: 700px; transform: translateX(-50%);
+          background: #fff; border-radius: 15px; padding: 10px 19px 11px; text-align: center;
+          font: 400 19px/26px "Spoken", Georgia, serif; color: #15171C;
+          box-shadow: 0 7.5px 20px rgba(10,30,70,.18); }
+.spoken::after { content: ""; position: absolute; left: 50%; bottom: -7.5px; width: 15px; height: 15px; background: #fff;
+                 transform: translateX(-50%) rotate(45deg); border-radius: 2.5px; }
 .spoken .w { position: relative; z-index: 1; }
 
 /* Live: the earbuds, tapped, then playing the reply. */
-.buds { position: absolute; width: 46px; height: 46px; left: 389px; top: 430px; border-radius: 50%; background: #fff;
-        box-shadow: 0 6px 16px rgba(10,30,70,.2); display: grid; place-items: center; }
-.buds svg { width: 30px; height: 30px; }
-.ripple { position: absolute; width: 46px; height: 46px; left: 389px; top: 430px; border-radius: 50%; border: 2px solid #fff; }
-.waves { position: absolute; left: 438px; top: 435px; width: 30px; height: 36px; }
+.buds { position: absolute; width: 58px; height: 58px; left: 621px; top: 515px; border-radius: 50%; background: #fff;
+        box-shadow: 0 7.5px 20px rgba(10,30,70,.2); display: grid; place-items: center; }
+.buds svg { width: 37px; height: 37px; }
+.ripple { position: absolute; width: 58px; height: 58px; left: 621px; top: 515px; border-radius: 50%; border: 2.5px solid #fff; }
+.waves { position: absolute; left: 682px; top: 521px; width: 37px; height: 46px; }
 </style>
 </head>
 <body>
@@ -120,11 +120,11 @@ const CAPTURE = params.has("capture");
 const SCENE = params.get("scene") || "hold";
 if (CAPTURE) document.body.classList.add("capture");
 
-// Clip size in points (rendered @2x: 1104 × 1000, the onboarding sky video's size), loop length in
-// seconds (the clouds video loops every 12 s, so the background loops with the clip).
-const W = 552, H = 500, LOOP = 12;
+// Clip size in points (rendered @2x: 1920 × 1200, 16:10), loop length in seconds (the clouds
+// video loops every 12 s, so the background loops with the clip).
+const W = 960, H = 600, LOOP = 12;
 // The pill is drawn S times its real size, centred, its bottom edge fixed like the docked bar's.
-const S = 1.4, CX = 276, BOTTOM = 477;
+const S = 1.75, CX = 480, BOTTOM = 572;
 
 // ---------------------------------------------------------------------------------------------
 // Motion helpers: BarMotion.swift and OnboardingTheme.swift's ramp / hold / pop
@@ -235,7 +235,7 @@ function speechLevel(words) {
 // Drawing the pill (BarSurface.draw, bottom dock), its tooltips, the island notice and the pointer
 // ---------------------------------------------------------------------------------------------
 const fx = document.getElementById("fx");
-const DPR = CAPTURE ? 2 : Math.max(2, window.devicePixelRatio || 1) * 1.35;
+const DPR = CAPTURE ? 2 : Math.max(2, window.devicePixelRatio || 1);
 fx.width = W * DPR; fx.height = H * DPR;
 const ctx = fx.getContext("2d");
 const LIVE_RED = hex("#FA3532"), LIVE_RIM = [0.55, 0.08, 0.06, 1];
@@ -403,14 +403,14 @@ function drawNotice(n, body) {
 // The macOS pointer (OnboardingClips.Pointer), tip at (x, y).
 function drawPointer(x, y, alpha, press = 0) {
   if (alpha <= 0.001) return;
-  const s = 1.25 * (1 - 0.1 * press), w = 17 * s, h = 24 * s;
+  const s = 1.56 * (1 - 0.1 * press), w = 17 * s, h = 24 * s;
   ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y);
   ctx.beginPath();
   ctx.moveTo(0, 0); ctx.lineTo(0, h * 0.86); ctx.lineTo(w * 0.27, h * 0.64); ctx.lineTo(w * 0.47, h); ctx.lineTo(w * 0.64, h * 0.93);
   ctx.lineTo(w * 0.45, h * 0.58); ctx.lineTo(w * 0.86, h * 0.58); ctx.closePath();
-  ctx.shadowColor = "rgba(0,0,0,0.28)"; ctx.shadowBlur = 3; ctx.shadowOffsetY = 1.2;
+  ctx.shadowColor = "rgba(0,0,0,0.28)"; ctx.shadowBlur = 4; ctx.shadowOffsetY = 1.5;
   ctx.fillStyle = "#000"; ctx.fill();
-  ctx.shadowColor = "transparent"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.lineJoin = "round"; ctx.stroke();
+  ctx.shadowColor = "transparent"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.9; ctx.lineJoin = "round"; ctx.stroke();
   ctx.restore();
 }
 // A pointer path: from → to over [a, b], eased.
@@ -449,7 +449,7 @@ function setKey(k, lit) {
 function caption(html) { const c = el("div", "caption", stage, html); c.keys = [...c.querySelectorAll(".key")]; return c; }
 function showCaption(c, v) {
   c.style.opacity = v.toFixed(3);
-  c.style.transform = `translateY(${((1 - v) * 5).toFixed(2)}px)`;
+  c.style.transform = `translateY(${((1 - v) * 6).toFixed(2)}px)`;
 }
 
 function chatWindow(kind) {
@@ -506,7 +506,7 @@ function spokenCard(words) {
 function showSpoken(c, words, t, a, b) {
   const v = hold(t, a - 0.2, a, b, b + 0.25);
   c.style.opacity = v.toFixed(3);
-  c.style.transform = `translateX(-50%) translateY(${((1 - v) * 6).toFixed(2)}px) scale(${(0.97 + 0.03 * v).toFixed(4)})`;
+  c.style.transform = `translateX(-50%) translateY(${((1 - v) * 7.5).toFixed(2)}px) scale(${(0.97 + 0.03 * v).toFixed(4)})`;
   words.forEach((w, i) => { c.spans[i].style.opacity = (0.16 + 0.84 * ramp(t, w.start - 0.04, w.start + 0.1)).toFixed(3); });
 }
 
@@ -547,7 +547,7 @@ function holdScene() {
     const chatV = hold(t, sendAt, sendAt + 0.3, resetAt, resetAt + 0.4);
     win.empty.style.opacity = (1 - ramp(t, sendAt - 0.05, sendAt + 0.15) + ramp(t, resetAt + 0.35, resetAt + 0.7)).toFixed(3);
     win.chat.style.opacity = chatV.toFixed(3);
-    win.user.style.transform = `translateY(${((1 - ramp(t, sendAt, sendAt + 0.35)) * 70).toFixed(1)}px)`;
+    win.user.style.transform = `translateY(${((1 - ramp(t, sendAt, sendAt + 0.35)) * 88).toFixed(1)}px)`;
     const streamA = sendAt + 0.6, per = 0.075;
     replyWords.forEach((s, i) => { s.style.opacity = ramp(t, streamA + i * per, streamA + i * per + 0.12).toFixed(3); });
 
@@ -678,7 +678,7 @@ function liveScene() {
     win.composer(t, sent, t >= pasteAt && t < sendAt ? 1 : 0, t >= pasteAt && t < sendAt ? 1 : 0);
     win.empty.style.opacity = (1 - ramp(t, sendAt - 0.05, sendAt + 0.15) + ramp(t, resetAt + 0.35, resetAt + 0.7)).toFixed(3);
     win.chat.style.opacity = hold(t, sendAt, sendAt + 0.3, resetAt, resetAt + 0.4).toFixed(3);
-    win.user.style.transform = `translateY(${((1 - ramp(t, sendAt, sendAt + 0.35)) * 70).toFixed(1)}px)`;
+    win.user.style.transform = `translateY(${((1 - ramp(t, sendAt, sendAt + 0.35)) * 88).toFixed(1)}px)`;
     const streamA = sendAt + 0.35, per = 0.055;
     replyWords.forEach((s, i) => { s.style.opacity = ramp(t, streamA + i * per, streamA + i * per + 0.12).toFixed(3); });
 
