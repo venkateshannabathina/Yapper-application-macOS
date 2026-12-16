@@ -8,21 +8,7 @@ struct TeleprompterPage: View {
     @State private var composing = false
     @AppStorage("Teleprompter.grid") private var grid = false
 
-    private var days: [(String, [TeleprompterModel.Script])] {
-        var order: [String] = [], groups: [String: [TeleprompterModel.Script]] = [:]
-        for script in prompter.scripts {
-            let day = Self.day(script.date)
-            if groups[day] == nil { order.append(day) }
-            groups[day, default: []].append(script)
-        }
-        return order.map { ($0, groups[$0]!) }
-    }
-    private static func day(_ date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
-    }
+    private var days: [(String, [TeleprompterModel.Script])] { DayGroups.group(prompter.scripts, by: \.date) }
 
     var body: some View {
         Group {

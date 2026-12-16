@@ -40,6 +40,7 @@ TESTS=(
     "account-check|native/AccountProtocol.swift"
     "app-flow-check|native/AppFlow.swift"
     "app-location-check|native/AppLocation.swift"
+    "day-groups-check|native/DayGroups.swift"
     "feedback-check|native/FeedbackReport.swift"
     "insights-check|native/DictationStats.swift"
     "audio-level|native/AudioLevelMeter.swift"

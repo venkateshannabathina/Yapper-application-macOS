@@ -5,21 +5,7 @@ import SwiftUI
 struct ConversationView: View {
     @EnvironmentObject private var model: FlowModel
 
-    private var days: [(String, [TranscriptEntry])] {
-        var order: [String] = [], groups: [String: [TranscriptEntry]] = [:]
-        for entry in model.history.sorted(by: { $0.date > $1.date }) {
-            let day = Self.day(entry.date)
-            if groups[day] == nil { order.append(day) }
-            groups[day, default: []].append(entry)
-        }
-        return order.map { ($0, groups[$0]!) }
-    }
-    private static func day(_ date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
-    }
+    private var days: [(String, [TranscriptEntry])] { DayGroups.group(model.history.sorted(by: { $0.date > $1.date }), by: \.date) }
 
     var body: some View {
         content
