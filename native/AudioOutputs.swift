@@ -88,18 +88,11 @@ enum DeviceEvent: Equatable {
 enum AudioOutputs {
     static func snapshot() -> OutputSnapshot { OutputSnapshot(outputs: all(), defaultUID: defaultOutput()?.uid) }
 
-    static func all() -> [AudioOutput] {
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        var property = address(kAudioHardwarePropertyDevices), size = UInt32(0)
-        guard AudioObjectGetPropertyDataSize(system, &property, 0, nil, &size) == noErr else { return [] }
-        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
-        guard !ids.isEmpty, AudioObjectGetPropertyData(system, &property, 0, nil, &size, &ids) == noErr else { return [] }
-        return ids.compactMap(output)
-    }
+    static func all() -> [AudioOutput] { AudioHardware.deviceIDs().compactMap(output) }
 
     static func defaultOutput() -> AudioOutput? {
         var device = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var property = address(kAudioHardwarePropertyDefaultOutputDevice)
+        var property = AudioHardware.address(kAudioHardwarePropertyDefaultOutputDevice)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &property, 0, nil, &size, &device) == noErr else { return nil }
         return output(device)
     }
@@ -107,38 +100,24 @@ enum AudioOutputs {
     /// Plays the Mac's sound through `id` (the same as choosing it in Control Center).
     @discardableResult static func makeDefault(_ id: AudioDeviceID) -> Bool {
         var device = id
-        var property = address(kAudioHardwarePropertyDefaultOutputDevice)
+        var property = AudioHardware.address(kAudioHardwarePropertyDefaultOutputDevice)
         return AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &property, 0, nil,
                                           UInt32(MemoryLayout<AudioDeviceID>.size), &device) == noErr
     }
 
     static func output(_ id: AudioDeviceID) -> AudioOutput? {
-        guard id != 0, hasOutput(id), let uid = string(id, kAudioDevicePropertyDeviceUID),
+        guard id != 0, hasOutput(id), let uid = AudioHardware.string(id, kAudioDevicePropertyDeviceUID),
               // macOS's private wrapper around the default devices (made by AVAudioEngine) isn't a real output.
               !uid.hasPrefix("CADefaultDeviceAggregate"),
-              let transport = uint32(id, kAudioDevicePropertyTransportType) else { return nil }
-        let source = uint32(id, kAudioDevicePropertyDataSource, scope: kAudioDevicePropertyScopeOutput)
-        return AudioOutput(id: id, uid: uid, name: string(id, kAudioObjectPropertyName) ?? "Sound output",
+              let transport = AudioHardware.uint32(id, kAudioDevicePropertyTransportType) else { return nil }
+        let source = AudioHardware.uint32(id, kAudioDevicePropertyDataSource, scope: kAudioDevicePropertyScopeOutput)
+        return AudioOutput(id: id, uid: uid, name: AudioHardware.string(id, kAudioObjectPropertyName) ?? "Sound output",
                            transport: transport, headphoneJack: source == Earphones.headphonesSource)
     }
 
-    static func address(_ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-    }
     private static func hasOutput(_ id: AudioDeviceID) -> Bool {
-        var property = address(kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput), bytes = UInt32(0)
+        var property = AudioHardware.address(kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput), bytes = UInt32(0)
         return AudioObjectGetPropertyDataSize(id, &property, 0, nil, &bytes) == noErr && bytes > 0
-    }
-    private static func uint32(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> UInt32? {
-        var property = address(selector, scope: scope), value = UInt32(0), size = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioObjectHasProperty(id, &property), AudioObjectGetPropertyData(id, &property, 0, nil, &size, &value) == noErr else { return nil }
-        return value
-    }
-    private static func string(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> String? {
-        var property = address(selector), result: Unmanaged<CFString>? = nil
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        guard AudioObjectGetPropertyData(id, &property, 0, nil, &size, &result) == noErr else { return nil }
-        return result?.takeRetainedValue() as String?
     }
 }
 
@@ -158,7 +137,7 @@ final class SoundOutputWatcher {
         running = enabled
         let system = AudioObjectID(kAudioObjectSystemObject)
         for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice] {
-            var property = AudioOutputs.address(selector)
+            var property = AudioHardware.address(selector)
             if enabled { AudioObjectAddPropertyListenerBlock(system, &property, .main, listener) }
             else { AudioObjectRemovePropertyListenerBlock(system, &property, .main, listener) }
         }
@@ -170,7 +149,7 @@ final class SoundOutputWatcher {
     /// Earphones in the headphone jack change the built-in output's source, not the device list.
     private func watchJack(_ device: AudioDeviceID?) {
         guard device != watchedSource else { return }
-        var property = AudioOutputs.address(kAudioDevicePropertyDataSource, scope: kAudioDevicePropertyScopeOutput)
+        var property = AudioHardware.address(kAudioDevicePropertyDataSource, scope: kAudioDevicePropertyScopeOutput)
         if let old = watchedSource { AudioObjectRemovePropertyListenerBlock(old, &property, .main, listener) }
         watchedSource = nil
         if let device, AudioObjectHasProperty(device, &property),
