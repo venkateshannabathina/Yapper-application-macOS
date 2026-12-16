@@ -56,7 +56,7 @@ final class FlowModel: ObservableObject {
         guard id != settings["currentSession"] as? String else{return}
         change{p in var s=p["settings"] as? [String:Any] ?? [:];s["currentSession"]=id;p["settings"]=s}
     }
-    @Published var speechState="idle"
+    @Published var speechState=SpeechStatus.idle
     @Published var speechMessage=""
     @Published var accessibility=false
     @Published var inputMonitoring=false
@@ -107,8 +107,8 @@ final class FlowModel: ObservableObject {
     var showBar:Bool{settings["showBar"] as? Bool ?? true}
     var saveHistory:Bool{settings["saveHistory"] as? Bool ?? true}
     var contextWords:[String]{(profile["dictionary"] as? [[String:Any]] ?? []).compactMap{$0["word"] as? String}+(profile["snippets"] as? [[String:Any]] ?? []).compactMap{$0["trigger"] as? String}}
-    var waiting:Bool{["requesting","processing"].contains(speechState)}
-    var recording:Bool{speechState=="recording"}
+    var waiting:Bool{speechState == .requesting || speechState == .processing}
+    var recording:Bool{speechState == .recording}
     var permissionsReady:Bool {microphone && speech && accessibility && inputMonitoring}
     /// Switched-off permissions, in the order the permissions page lists them.
     var missingPermissions:[String] {

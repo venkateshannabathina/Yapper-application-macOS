@@ -23,17 +23,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     lazy var voice: Dictation = Dictation(onState: { [weak self] state, message in
         guard let self, let model=self.model else { return }
-        if state == "processing" {
+        if state == .processing {
             self.wasActiveAtRelease = NSApp.isActive
             self.recordingEnd = Date()
         }
-        if state == "recording" && self.recordingStart == nil { self.recordingStart = Date(); self.recordingEnd = nil }
-        if state == "idle" || state == "error" { self.recordingStart = nil; self.recordingEnd = nil }
+        if state == .recording && self.recordingStart == nil { self.recordingStart = Date(); self.recordingEnd = nil }
+        if state == .idle || state == .error { self.recordingStart = nil; self.recordingEnd = nil }
         // Any new recording interrupts an answer being read aloud, so the mic doesn't hear it.
-        if state == "requesting" { MainActor.assumeIsolated { Speaker.shared.stop() } }
+        if state == .requesting { MainActor.assumeIsolated { Speaker.shared.stop() } }
         model.speechState=state;model.speechMessage=message
         // The teleprompter stops listening while you dictate, so the two never hear the same words.
-        MainActor.assumeIsolated { TeleprompterModel.shared.dictating = ["requesting","recording","processing"].contains(state) }
+        MainActor.assumeIsolated { TeleprompterModel.shared.dictating = state.isBusy }
     }, onFinal: { [weak self] raw, id, mode in
         guard let self, let model=self.model else { return }
         let duration = self.recordingStart.map { Int((self.recordingEnd ?? Date()).timeIntervalSince($0) * 1000) } ?? 0

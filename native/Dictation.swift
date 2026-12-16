@@ -5,6 +5,13 @@ import Carbon
 import Speech
 import os
 
+/// What a dictation is doing, as Dictation reports it to the window and the teleprompter.
+enum SpeechStatus {
+    case idle, requesting, recording, processing, error
+    /// The microphone is claimed: from the access check until the text is ready.
+    var isBusy: Bool { self == .requesting || self == .recording || self == .processing }
+}
+
 /// All control methods and callbacks run on the application main queue.
 /// The audio tap hands owned buffers to a continuous capture queue and a
 /// reduced scalar level to the bar. Speech tasks can end independently.
@@ -16,7 +23,7 @@ final class Dictation: NSObject {
     var showBar = true {
         didSet { recordingBar.setEnabled(showBar) }
     }
-    private let onState: (String, String) -> Void
+    private let onState: (SpeechStatus, String) -> Void
     /// Text, delivery id, and the mode it was dictated in (see DictationMode).
     private let onFinal: (String, UUID, DictationMode) -> Void
     /// Live turned on or off (Host mirrors it in the menu bar and Settings).
@@ -148,7 +155,7 @@ final class Dictation: NSObject {
         return router
     }()
 
-    init(onState: @escaping (String, String) -> Void, onFinal: @escaping (String, UUID, DictationMode) -> Void) {
+    init(onState: @escaping (SpeechStatus, String) -> Void, onFinal: @escaping (String, UUID, DictationMode) -> Void) {
         self.onState=onState;self.onFinal=onFinal
     }
 
@@ -332,7 +339,7 @@ final class Dictation: NSObject {
         // Your cue that Yapper is listening, even when you're not looking at the screen.
         if chimes { cues.play(.start) }
         recordingBar.show(.starting(handsFree: source != .hold))
-        onState("requesting", "Checking microphone and speech access…")
+        onState(.requesting, "Checking microphone and speech access…")
         switch SFSpeechRecognizer.authorizationStatus() {
         case .authorized: checkMicrophone(id)
         case .notDetermined:
@@ -418,7 +425,7 @@ final class Dictation: NSObject {
         }
         phase = .recording
         showHUD("Listening")
-        onState("recording", "Listening…")
+        onState(.recording, "Listening…")
         // Live on the earbuds' own mic ends itself after 2 s of quiet: with that mic on, a second
         // double-tap would go to Siri. Hands-free can stop itself too, if set in Settings.
         if mode == .live && device.isBluetooth { watchForSilence(id, quiet: 2, giveUp: 10) }
@@ -500,7 +507,7 @@ final class Dictation: NSObject {
                     self.currentPartial = text
                     if self.phase == .recording {
                         let joined = SegmentTranscript.merge(self.assembled, text, overlapping: chunk.overlap > 0)
-                        self.onState("recording", joined)
+                        self.onState(.recording, joined)
                     }
                 }
                 if result?.isFinal == true {
@@ -595,7 +602,7 @@ final class Dictation: NSObject {
         if chunk.meaningful, text.isEmpty, let chunkFailure { speechError = chunkFailure }
         activeChunk = nil
         currentPartial = ""; retryPartial = ""
-        if phase == .recording && !assembled.isEmpty { onState("recording", assembled) }
+        if phase == .recording && !assembled.isEmpty { onState(.recording, assembled) }
         processNextChunk()
     }
 
@@ -634,7 +641,7 @@ final class Dictation: NSObject {
         stopAudio()
         capture?.finish()
         showHUD("Processing")
-        onState("processing", "Processing…")
+        onState(.processing, "Processing…")
         drainChunks()
     }
 
@@ -643,7 +650,7 @@ final class Dictation: NSObject {
         resetSession()
         target = nil
         recordingBar.show(.resting)
-        onState("idle", "Cancelled.")
+        onState(.idle, "Cancelled.")
     }
 
     /// Drops the recording without a "Cancelled." notice: it was only the first of two presses,
@@ -653,7 +660,7 @@ final class Dictation: NSObject {
         resetSession()
         target = nil
         recordingBar.show(.resting)
-        onState("idle", "")
+        onState(.idle, "")
     }
 
     private func stopAudio() {
@@ -712,7 +719,7 @@ final class Dictation: NSObject {
         switch phase {
         case .delivering:
             let text = lastTranscript
-            if let id = deliveryID { finishInHub(id) } else { deliveryID = nil; target = nil; phase = .idle; recordingBar.show(.resting); onState("idle", "") }
+            if let id = deliveryID { finishInHub(id) } else { deliveryID = nil; target = nil; phase = .idle; recordingBar.show(.resting); onState(.idle, "") }
             if !text.isEmpty { showRecovery(text) }
         case .processing where !assembled.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
             let text = assembled
@@ -728,7 +735,7 @@ final class Dictation: NSObject {
         resetSession()
         target = nil
         recordingBar.flash(pill)
-        onState("error", detail)
+        onState(.error, detail)
     }
 
     /// Nothing was said: an accidental tap, or the shortcut held in silence. Type nothing.
@@ -742,7 +749,7 @@ final class Dictation: NSObject {
         resetSession()
         target = nil
         if brief { recordingBar.show(.resting) } else { recordingBar.flash("Didn't catch that") }
-        onState("idle", "")
+        onState(.idle, "")
     }
 
     private func reserveEscape() {
@@ -754,7 +761,7 @@ final class Dictation: NSObject {
         deliveryID = nil; target = nil; phase = .idle
         submitOnDelivery = false
         let warning = deliveryWarning; deliveryWarning = ""
-        recordingBar.show(.resting); onState("idle", warning)
+        recordingBar.show(.resting); onState(.idle, warning)
     }
 
     func rememberTranscript(_ text: String) { if !text.isEmpty { lastTranscript = text } }
