@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IOKit.hid
 import os
@@ -128,5 +129,95 @@ enum GlobeKey {
         reload.executableURL = URL(fileURLWithPath: "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings")
         reload.arguments = ["-u"]
         try? reload.run()
+    }
+}
+
+/// Hears modifier changes and key presses anywhere on the Mac through a listen-only event tap,
+/// on its own thread so a busy main thread can't make macOS switch it off.
+///
+/// This replaces a global NSEvent monitor, which macOS could drop after Yapper had been running
+/// a while (a slow moment, sleep, a Secure Input field), leaving Fn dead until a relaunch with no
+/// way to notice. A tap can be checked: macOS tells it when it was switched off, and `alive`
+/// says whether it still is, so GlobalShortcutRouter's health check turns it back on.
+final class KeyEventTap {
+    /// Called on the main thread with the flags-changed or key-down event.
+    var onEvent: (NSEvent) -> Void = { _ in }
+    private let lock = NSLock()
+    private var port: CFMachPort?
+    private var loop: CFRunLoop?
+    private static let log = Logger(subsystem: "studio.yapper.local", category: "FnKey")
+
+    var running: Bool { lock.lock(); defer { lock.unlock() }; return port != nil }
+    /// False when macOS switched the tap off or invalidated it.
+    var alive: Bool {
+        lock.lock(); let port = self.port; lock.unlock()
+        guard let port else { return false }
+        return CFMachPortIsValid(port) && CGEvent.tapIsEnabled(tap: port)
+    }
+
+    func start() -> Bool {
+        guard !running else { return true }
+        let mask = (CGEventMask(1) << CGEventType.flagsChanged.rawValue) | (CGEventMask(1) << CGEventType.keyDown.rawValue)
+        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+                                           eventsOfInterest: mask, callback: KeyEventTap.callback,
+                                           userInfo: Unmanaged.passUnretained(self).toOpaque()),
+              let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else {
+            Self.log.notice("Key event tap unavailable; using the NSEvent monitor")
+            return false
+        }
+        lock.lock(); self.port = port; lock.unlock()
+        let thread = Thread { [self] in
+            guard let current = CFRunLoopGetCurrent() else { return }
+            lock.lock()
+            guard self.port == port else { lock.unlock(); return }
+            loop = current
+            lock.unlock()
+            CFRunLoopAddSource(current, source, .commonModes)
+            CGEvent.tapEnable(tap: port, enable: true)
+            CFRunLoopRun()
+        }
+        thread.name = "Yapper shortcut keys"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        return true
+    }
+
+    func stop() {
+        lock.lock()
+        let port = self.port, loop = self.loop
+        self.port = nil; self.loop = nil
+        lock.unlock()
+        if let port { CGEvent.tapEnable(tap: port, enable: false); CFMachPortInvalidate(port) }
+        if let loop { CFRunLoopStop(loop) }
+    }
+
+    /// Turns a tap macOS switched off back on. False when it is gone and must be made again.
+    func revive() -> Bool {
+        lock.lock(); let port = self.port; lock.unlock()
+        guard let port, CFMachPortIsValid(port) else { return false }
+        if !CGEvent.tapIsEnabled(tap: port) {
+            Self.log.notice("Key event tap was off; turning it back on")
+            CGEvent.tapEnable(tap: port, enable: true)
+        }
+        return CGEvent.tapIsEnabled(tap: port)
+    }
+
+    deinit { stop() }
+
+    private static let callback: CGEventTapCallBack = { _, type, event, context in
+        guard let context else { return Unmanaged.passUnretained(event) }
+        let tap = Unmanaged<KeyEventTap>.fromOpaque(context).takeUnretainedValue()
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            log.notice("Key event tap switched off by macOS (\(type.rawValue)); turning it back on")
+            tap.lock.lock(); let port = tap.port; tap.lock.unlock()
+            if let port { CGEvent.tapEnable(tap: port, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+        guard type == .flagsChanged || type == .keyDown, let copy = event.copy() else { return Unmanaged.passUnretained(event) }
+        DispatchQueue.main.async { [weak tap] in
+            guard let tap, let ns = NSEvent(cgEvent: copy) else { return }
+            tap.onEvent(ns)
+        }
+        return Unmanaged.passUnretained(event)
     }
 }

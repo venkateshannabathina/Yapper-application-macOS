@@ -519,6 +519,11 @@ final class GlobalShortcutRouter {
     /// Fn read from the keyboard hardware, so it still works under Secure Input or when another
     /// app's event tap swallows it (see FnKeyReader).
     private let fnReader=FnKeyReader()
+    /// Modifier changes and key presses from every app (see KeyEventTap). Falls back to a global
+    /// NSEvent monitor where a tap can't be made.
+    private let keyTap=KeyEventTap()
+    /// When the keyboard listeners were last made afresh (see refreshPermissions).
+    private var listenersSince=ProcessInfo.processInfo.systemUptime
     private var fnSources=FnSources()
     /// The wired earphone button is claimed only while Live is on; otherwise it controls music.
     private var headsetEnabled=false
@@ -545,6 +550,9 @@ final class GlobalShortcutRouter {
     init(){
         fnReader.onFn={[weak self] down in self?.fn(down,hardware:true)}
         fnReader.onOtherKey={[weak self] in self?.otherKey()}
+        keyTap.onEvent={[weak self] event in
+            if event.type == .keyDown {self?.otherKey()} else {self?.receiveModifier(event)}
+        }
         headset.onDown={[weak self] in
             guard let self,!self.suspended,self.headsetEnabled,self.activeHold==nil else{return}
             self.onHeadsetPress()
@@ -562,8 +570,14 @@ final class GlobalShortcutRouter {
     /// afresh, because macOS can drop a key listener while the Mac sleeps.
     func recover(){
         syncModifiers()
+        restartListeners()
+    }
+    /// Makes the keyboard listeners afresh. A listener macOS quietly stopped feeding is never
+    /// reported, so this also runs every few minutes while nothing is held.
+    private func restartListeners(){
         if let modifierGlobal{NSEvent.removeMonitor(modifierGlobal);self.modifierGlobal=nil}
-        fnReader.stop()
+        keyTap.stop();fnReader.stop()
+        listenersSince=ProcessInfo.processInfo.systemUptime
         refreshPermissions()
     }
     /// Lets go of held modifier shortcuts whose keys macOS says are up.
@@ -627,21 +641,46 @@ final class GlobalShortcutRouter {
         if !suspended,headsetEnabled,CGPreflightPostEventAccess() {headset.start()} else {headset.stop()}
         guard !suspended,!modifierBindings.isEmpty else {removeModifierMonitoring();return}
         if modifierBindings.values.contains(where:{$0.contains(UInt32(kVK_Function))}) {fnReader.start()} else {fnReader.stop()}
-        if modifierLocal==nil {
+        guard AXIsProcessTrusted() || CGPreflightListenEventAccess() else {
+            keyTap.stop()
+            if modifierLocal==nil {
+                modifierLocal=NSEvent.addLocalMonitorForEvents(matching:.flagsChanged){[weak self] event in
+                    self?.receiveModifier(event);return event
+                }
+            }
+            if let modifierGlobal{NSEvent.removeMonitor(modifierGlobal);self.modifierGlobal=nil;releaseModifiers()}
+            return
+        }
+        // Nothing held: forget presses whose release was lost, and every few minutes make the
+        // listeners afresh, so a listener macOS stopped feeding can't leave Fn dead for good.
+        if activeHold==nil,pressed.isEmpty {
+            syncModifiers()
+            if ProcessInfo.processInfo.systemUptime-listenersSince>=Self.listenerLifetime,
+               !NSEvent.modifierFlags.contains(.function) {
+                if let modifierGlobal{NSEvent.removeMonitor(modifierGlobal);self.modifierGlobal=nil}
+                keyTap.stop();fnReader.stop()
+                listenersSince=ProcessInfo.processInfo.systemUptime
+                if modifierBindings.values.contains(where:{$0.contains(UInt32(kVK_Function))}) {fnReader.start()}
+            }
+        }
+        if keyTap.running, !keyTap.revive() {keyTap.stop()}
+        if !keyTap.running, keyTap.start() {
+            if let modifierGlobal{NSEvent.removeMonitor(modifierGlobal);self.modifierGlobal=nil}
+        }
+        // The tap also sees Yapper's own keys; without it, a local monitor covers them.
+        if keyTap.running, let modifierLocal {NSEvent.removeMonitor(modifierLocal);self.modifierLocal=nil}
+        if !keyTap.running, modifierLocal==nil {
             modifierLocal=NSEvent.addLocalMonitorForEvents(matching:.flagsChanged){[weak self] event in
                 self?.receiveModifier(event);return event
             }
         }
-        guard AXIsProcessTrusted() || CGPreflightListenEventAccess() else {
-            if let modifierGlobal{NSEvent.removeMonitor(modifierGlobal);self.modifierGlobal=nil;releaseModifiers()}
-            return
-        }
-        if modifierGlobal==nil {
+        if !keyTap.running, modifierGlobal==nil {
             modifierGlobal=NSEvent.addGlobalMonitorForEvents(matching:[.flagsChanged,.keyDown]){[weak self] event in
                 if event.type == .keyDown {self?.otherKey()} else {self?.receiveModifier(event)}
             }
         }
     }
+    private static let listenerLifetime:TimeInterval=300
     private func receiveModifier(_ event:NSEvent){
         if event.keyCode==UInt16(kVK_Function) {fn(event.modifierFlags.contains(.function),hardware:false);return}
         handleModifier(code:UInt32(event.keyCode),flags:event.modifierFlags)
@@ -717,7 +756,7 @@ final class GlobalShortcutRouter {
         }
     }
     private func removeModifierMonitoring(){
-        fnReader.stop();fnSources.reset()
+        fnReader.stop();keyTap.stop();fnSources.reset()
         if let modifierGlobal{NSEvent.removeMonitor(modifierGlobal)}
         if let modifierLocal{NSEvent.removeMonitor(modifierLocal)}
         modifierGlobal=nil;modifierLocal=nil;releaseModifiers()
