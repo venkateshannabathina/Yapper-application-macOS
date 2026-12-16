@@ -91,9 +91,7 @@ final class YapperSettingsStore {
         self.model = model
         let carried = Self.keys.compactMap { key in model.settings[key] == nil ? legacy.object(forKey: key).map { (key, $0) } : nil }
         if !carried.isEmpty, model.change({ p in
-            var s = p["settings"] as? [String: Any] ?? [:]
-            for (key, value) in carried { s[key] = value }
-            p["settings"] = s
+            p.editSettings { s in for (key, value) in carried { s[key] = value } }
         }) { Self.keys.forEach(legacy.removeObject) }
         let s = model.settings
         loading = true; defer { loading = false }

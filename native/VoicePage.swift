@@ -11,7 +11,7 @@ struct VoicePage: View {
     @State private var voices: [AVSpeechSynthesisVoice] = []
 
     private var busy: Bool { model.recording || model.waiting }
-    private var micUID: String { model.settings["microphoneUID"] as? String ?? "" }
+    private var micUID: String { model.settings.microphoneUID }
     /// Which input an earbud double-tap would use with the current choice.
     private var earbudTapHint: String {
         guard model.bluetoothEarbudsEnabled, let mic = Microphones.earbudTapInput(preferredUID: micUID) else {

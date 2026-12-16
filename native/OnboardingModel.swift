@@ -234,7 +234,7 @@ extension OB {
 
         /// "" means the Mac's current input.
         var micUID: String? {
-            let uid = flow.settings["microphoneUID"] as? String ?? ""
+            let uid = flow.settings.microphoneUID
             return uid.isEmpty ? nil : uid
         }
         private var micDevices: [MicrophoneDevice] { Microphones.devices() }
@@ -270,7 +270,7 @@ extension OB {
         /// The first time through, Yapper's language follows the Mac's when Apple Speech supports it,
         /// so the card's "Picked from your Mac." is true. A language chosen before is kept.
         private func pickLanguageFromMac() {
-            guard !path.revisiting, flow.settings["locale"] == nil else { return }
+            guard !path.revisiting, !flow.settings.localeChosen else { return }
             let supported = SFSpeechRecognizer.supportedLocales().map { $0.identifier.replacingOccurrences(of: "_", with: "-") }
             let mac = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
             let language = Locale.current.language.languageCode?.identifier ?? "en"

@@ -242,7 +242,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func syncVoice() {
         guard let model else{return}
         voice.localeIdentifier=model.locale;voice.showBar=model.showBar;voice.contextWords=model.contextWords
-        voice.microphoneUID=model.settings["microphoneUID"] as? String ?? ""
+        voice.microphoneUID=model.settings.microphoneUID
         voice.setEarbudGesture(model.earbudGesture)
         voice.setLiveInputs(allowed:ready && !model.setupShown && !model.shortcutEditorOpen,earbudTaps:model.bluetoothEarbudsEnabled)
         MainActor.assumeIsolated {

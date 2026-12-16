@@ -47,14 +47,14 @@ final class FlowModel: ObservableObject {
         sessions=Dictionary(grouping:history,by:\.session).map{DictationSession(id:$0.key,entries:$0.value)}.sorted{$0.updated>$1.updated}
     }
     /// The session on screen, which new dictations join. Until one is chosen, the latest.
-    var currentSessionID:String{settings["currentSession"] as? String ?? sessions.first?.id ?? UUID().uuidString}
+    var currentSessionID:String{settings.currentSession ?? sessions.first?.id ?? UUID().uuidString}
     /// The current session's dictations, newest first (empty for a new session).
     var currentEntries:[TranscriptEntry]{sessions.first{$0.id==currentSessionID}?.entries ?? []}
     /// Starts an empty session; it's saved with its first dictation, so unused ones leave nothing behind.
     func newSession(){selectSession(UUID().uuidString)}
     func selectSession(_ id:String){
-        guard id != settings["currentSession"] as? String else{return}
-        change{p in var s=p["settings"] as? [String:Any] ?? [:];s["currentSession"]=id;p["settings"]=s}
+        guard id != settings.currentSession else{return}
+        change{p in p.editSettings{$0["currentSession"]=id}}
     }
     @Published var speechState=SpeechStatus.idle
     @Published var speechMessage=""
@@ -92,20 +92,20 @@ final class FlowModel: ObservableObject {
         catch {profile=ProfileStore.initial;profileError="Local profile could not be opened. Its contents were preserved."}
         rebuildLists()  // didSet doesn't run for assignments made in init
     }
-    var settings:[String:Any]{profile["settings"] as? [String:Any] ?? [:]}
-    var locale:String{settings["locale"] as? String ?? "en-US"}
-    var preferredLanguages:[String]{let saved=settings["preferredLanguages"] as? [String] ?? [locale];return saved.contains(locale) ? saved : [locale]+saved}
-    func saveLanguages(_ languages:[String],active:String){guard languages.contains(active) else{return};if change({p in var s=p["settings"] as? [String:Any] ?? [:];s["preferredLanguages"]=languages;s["locale"]=active;p["settings"]=s}){onConfig()}}
-    var shortcutConfig:ShortcutConfiguration{ShortcutConfiguration(settings:settings)}
-    var bluetoothEarbudsEnabled:Bool{settings["bluetoothEarbudsEnabled"] as? Bool ?? true}
-    var earbudGesture:BluetoothEarbuds.Gesture{BluetoothEarbuds.Gesture(rawValue:settings["earbudGesture"] as? String ?? "") ?? .playPause}
+    var settings:ProfileSettings{ProfileSettings(profile["settings"] as? [String:Any] ?? [:])}
+    var locale:String{settings.locale}
+    var preferredLanguages:[String]{settings.preferredLanguages}
+    func saveLanguages(_ languages:[String],active:String){guard languages.contains(active) else{return};if change({p in p.editSettings{$0["preferredLanguages"]=languages;$0["locale"]=active}}){onConfig()}}
+    var shortcutConfig:ShortcutConfiguration{ShortcutConfiguration(settings:settings.raw)}
+    var bluetoothEarbudsEnabled:Bool{settings.bluetoothEarbudsEnabled}
+    var earbudGesture:BluetoothEarbuds.Gesture{BluetoothEarbuds.Gesture(rawValue:settings.earbudGesture) ?? .playPause}
     /// Learns which command the user's earphones send (see BluetoothEarbuds.learn); set by Host.
     var onLearnEarbuds:(@escaping (BluetoothEarbuds.Gesture?)->Void)->Void = { $0(nil) }
     var onCancelEarbudLearning:()->Void = {}
     /// The pill's notices when earphones connect or go, or the sound moves (Settings → Voice).
-    var deviceNotices:Bool{settings["deviceNotices"] as? Bool ?? true}
-    var showBar:Bool{settings["showBar"] as? Bool ?? true}
-    var saveHistory:Bool{settings["saveHistory"] as? Bool ?? true}
+    var deviceNotices:Bool{settings.deviceNotices}
+    var showBar:Bool{settings.showBar}
+    var saveHistory:Bool{settings.saveHistory}
     var contextWords:[String]{(profile["dictionary"] as? [[String:Any]] ?? []).compactMap{$0["word"] as? String}+(profile["snippets"] as? [[String:Any]] ?? []).compactMap{$0["trigger"] as? String}}
     var waiting:Bool{speechState == .requesting || speechState == .processing}
     var recording:Bool{speechState == .recording}
@@ -117,7 +117,7 @@ final class FlowModel: ObservableObject {
     }
     // First-run setup is finished once, independently of prototype setup.
     // Existing transcript history is never reset when the onboarding version changes.
-    var onboardingCompleted:Bool { (settings["onboardingVersion"] as? Int ?? 0) >= 1 }
+    var onboardingCompleted:Bool { settings.onboardingVersion >= 1 }
 
     var screen:AppScreen {flow.screen}
     /// Dictation and shortcuts pause while sign-in or setup fills the window.
@@ -143,7 +143,7 @@ final class FlowModel: ObservableObject {
     func finishSetup() {
         guard screen == .setup,!recording,!waiting else{return}
         if !onboardingCompleted {
-            guard change({p in var s=p["settings"] as? [String:Any] ?? [:];s["onboardingSeen"]=true;s["onboardingVersion"]=1;s.removeValue(forKey:"onboardingStage");p["settings"]=s}) else{return}
+            guard change({p in p.editSettings{$0["onboardingSeen"]=true;$0["onboardingVersion"]=1;$0.removeValue(forKey:"onboardingStage")}}) else{return}
         }
         updateFlow{$0.setupRequested=false}
     }
@@ -151,7 +151,7 @@ final class FlowModel: ObservableObject {
     func notify(_ message:String){toastWork?.cancel();toast=message;let job=DispatchWorkItem{[weak self] in self?.toast=""};toastWork=job;DispatchQueue.main.asyncAfter(deadline:.now()+2.5,execute:job)}
     func reload(){do{profile=try store.load()}catch{notify("Could not reload local profile")}}
     @discardableResult func change(_ f:(inout [String:Any])->Void)->Bool{do{guard profileError==nil else{return false};profile=try store.change(f);return true}catch{notify("Could not save local changes");return false}}
-    func setSetting(_ key:String,_ value:Any){if change({p in var s=p["settings"] as? [String:Any] ?? [:];s[key]=value;p["settings"]=s}){onConfig()}}
+    func setSetting(_ key:String,_ value:Any){if change({p in p.editSettings{$0[key]=value}}){onConfig()}}
     func editShortcuts(){
         guard !recording,!waiting else{return};shortcutDraft=shortcutConfig;shortcutError="";shortcutsApplied=false
         onShortcutSuspend();shortcutEditorOpen=true
@@ -195,13 +195,13 @@ final class FlowModel: ObservableObject {
         stopCapture();guard !recording,!waiting else{shortcutError="Finish the current dictation before changing shortcuts.";return};if let error=shortcutDraft.validationError{shortcutError=error;return}
         if let error=onShortcutApply(shortcutDraft){shortcutError=error;return}
         let json=shortcutDraft.json
-        guard change({p in var s=p["settings"] as? [String:Any] ?? [:];s["shortcuts"]=json;s["functionKey"]=false;p["settings"]=s}) else{
+        guard change({p in p.editSettings{$0["shortcuts"]=json;$0["functionKey"]=false}}) else{
             onShortcutSuspend();shortcutError="Could not save shortcuts. Please try again.";return
         }
         shortcutsApplied=true;shortcutStatus="";shortcutEditorOpen=false
     }
     func endShortcutEditing(){stopCapture();if !shortcutsApplied{shortcutStatus=onShortcutRestore(shortcutConfig) ?? ""};shortcutsApplied=false;shortcutError=""}
-    func setHistory(_ enabled:Bool,clear:Bool=false){if change({p in var s=p["settings"] as? [String:Any] ?? [:];s["saveHistory"]=enabled;p["settings"]=s;if clear{p["history"]=[]}}){onConfig()}}
+    func setHistory(_ enabled:Bool,clear:Bool=false){if change({p in p.editSettings{$0["saveHistory"]=enabled};if clear{p["history"]=[]}}){onConfig()}}
     /// Called with the entry each time an agent's reply is attached (Host reads it aloud).
     var onReplyAttached:((TranscriptEntry)->Void)?
     func attachReply(_ reply:[String:Any],to requestID:String)->Bool{

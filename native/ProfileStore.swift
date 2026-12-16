@@ -65,7 +65,7 @@ struct ProfileStore {
         guard !text.isEmpty, (p["settings"] as? [String:Any])?["saveHistory"] as? Bool == true else { return (text,false,p) }
         var h=p["history"] as? [[String:Any]] ?? []
         h.insert(extra.merging(["id":UUID().uuidString,"text":text,"createdAt":Self.stamp(),"durationMs":max(0,duration),"session":session]) { $1 },at:0)
-        var s=p["settings"] as? [String:Any] ?? [:]; s["currentSession"]=session; p["settings"]=s
+        p.editSettings { $0["currentSession"] = session }
         p["history"]=h; p["revision"]=revision + 1
         try disk.write(try JSONSerialization.data(withJSONObject:p),replacing:revision)
         return (text,true,p)
@@ -80,5 +80,40 @@ struct ProfileStore {
             p["history"] = h
         }
         return true
+    }
+}
+
+/// The profile's "settings" object, read with its defaults in one place. The file keeps every
+/// key, including ones not named here (YapperSettingsStore reads its own through `subscript`).
+struct ProfileSettings {
+    let raw: [String:Any]
+    init(_ raw: [String:Any]) { self.raw = raw }
+    subscript(key: String) -> Any? { raw[key] }
+
+    var locale: String { raw["locale"] as? String ?? "en-US" }
+    /// False until a language was saved: onboarding then picks the Mac's.
+    var localeChosen: Bool { raw["locale"] != nil }
+    /// The languages offered in Settings, always including the active one.
+    var preferredLanguages: [String] {
+        let saved = raw["preferredLanguages"] as? [String] ?? [locale]
+        return saved.contains(locale) ? saved : [locale] + saved
+    }
+    /// The microphone picked by name; empty for Auto.
+    var microphoneUID: String { raw["microphoneUID"] as? String ?? "" }
+    var currentSession: String? { raw["currentSession"] as? String }
+    var showBar: Bool { raw["showBar"] as? Bool ?? true }
+    var saveHistory: Bool { raw["saveHistory"] as? Bool ?? true }
+    var deviceNotices: Bool { raw["deviceNotices"] as? Bool ?? true }
+    var bluetoothEarbudsEnabled: Bool { raw["bluetoothEarbudsEnabled"] as? Bool ?? true }
+    var earbudGesture: String { raw["earbudGesture"] as? String ?? "" }
+    var onboardingVersion: Int { raw["onboardingVersion"] as? Int ?? 0 }
+}
+
+extension Dictionary where Key == String, Value == Any {
+    /// Edits a profile's "settings" object in place, creating it if missing.
+    mutating func editSettings(_ edit: (inout [String:Any]) -> Void) {
+        var settings = self["settings"] as? [String:Any] ?? [:]
+        edit(&settings)
+        self["settings"] = settings
     }
 }

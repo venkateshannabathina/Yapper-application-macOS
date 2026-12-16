@@ -23,6 +23,15 @@ import Foundation
         let withheld=try store.transcript("Do not save",duration:0,session:"s1");assert(!withheld.saved)
         let final=try store.load();assert((final["history"] as? [[String:Any]])?.count==2)
         assert(ProfileStore.date("2026-11-23T10:00:00.123Z") != .distantPast)
+        // Settings read with their defaults, and edits keep the keys they don't touch.
+        let blank=ProfileSettings([:])
+        assert(blank.locale=="en-US" && !blank.localeChosen && blank.preferredLanguages==["en-US"] && blank.microphoneUID=="")
+        assert(blank.showBar && blank.saveHistory && blank.deviceNotices && blank.bluetoothEarbudsEnabled && blank.onboardingVersion==0 && blank.currentSession==nil)
+        let chosen=ProfileSettings(["locale":"en-IN","preferredLanguages":["fr-FR"],"showBar":false,"microphoneUID":"mic-1"])
+        assert(chosen.localeChosen && chosen.preferredLanguages==["en-IN","fr-FR"] && !chosen.showBar && chosen.microphoneUID=="mic-1")
+        var edited:[String:Any]=["settings":["autoSend":false]];edited.editSettings{$0["showBar"]=false}
+        let after=ProfileSettings(edited["settings"] as! [String:Any]);assert(!after.showBar && after["autoSend"] as? Bool==false)
+        var empty:[String:Any]=[:];empty.editSettings{$0["locale"]="de-DE"};assert(ProfileSettings(empty["settings"] as! [String:Any]).locale=="de-DE")
         print("PASS native profile: existing history, untouched notes, legacy fields, formatting, and private dictation preserved.")
     }
 }
