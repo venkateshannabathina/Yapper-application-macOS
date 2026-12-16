@@ -47,7 +47,6 @@ enum Microphones {
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &property, 0, nil, &size, &id) == noErr else { return nil }
         return id
     }
-    static var defaultName: String? {defaultID.flatMap{string($0,kAudioObjectPropertyName)}}
     /// Auto: connected earphones first (Bluetooth, then any other headset/USB mic the Mac made its
     /// default), otherwise the Mac's default input. A mic the user picked by name always wins.
     static func resolve(_ uid: String) -> MicrophoneDevice? {

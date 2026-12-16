@@ -215,18 +215,6 @@ private struct GlassGlyph: View {
     }
 }
 
-struct VisualEffect: NSViewRepresentable {
-    var material: NSVisualEffectView.Material
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = material
-        v.blendingMode = .behindWindow
-        v.state = .followsWindowActiveState
-        return v
-    }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
-}
-
 /// Progressive blur along the whole top edge, matching the original: content passing under the
 /// toolbar is fully blurred at the window edge and clears just below the 52 pt band.
 /// Implemented as a within-window visual-effect view faded by a gradient mask.

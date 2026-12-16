@@ -160,13 +160,6 @@ final class TeleprompterModel: ObservableObject {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { problem = "The script is empty."; return }
         open(remember(text))
     }
-    func startFromClipboard() {
-        guard let text = NSPasteboard.general.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            problem = "Copy some text first, then press Start from Clipboard."
-            return
-        }
-        start(text)
-    }
     func open(_ script: Script) {
         problem = nil
         current = script

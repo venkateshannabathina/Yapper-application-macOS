@@ -83,11 +83,6 @@ extension View {
             self.contentMargins(.top, M.toolbarHeight, for: .scrollContent)   // pre-macOS 26
         }
     }
-
-    /// Exact 13 pt preview line pitch on macOS 26+; tight line spacing before that.
-    @ViewBuilder func previewLineHeight() -> some View {
-        if #available(macOS 26.0, *) { self.lineHeight(.exact(points: 13)) } else { self.lineSpacing(-1) }
-    }
 }
 
 /// The teleprompter's mark, the same one the recording pill draws (BarSurface): a rounded page

@@ -218,24 +218,6 @@ final class HeadsetButtonMonitor {
 
 enum ShortcutRole: String, CaseIterable { case hold, handsFree }
 
-enum KeyboardDevices {
-    static func names()->[String] {
-        // Inventory only: no HID device is opened and no input values are read.
-        let manager=IOHIDManagerCreate(kCFAllocatorDefault,0)
-        IOHIDManagerSetDeviceMatching(manager,[kIOHIDDeviceUsagePageKey:1,kIOHIDDeviceUsageKey:6] as CFDictionary)
-        let devices=IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> ?? []
-        let names=devices.compactMap{ device -> String? in
-            guard let name=IOHIDDeviceGetProperty(device,kIOHIDProductKey as CFString) as? String,!name.isEmpty else{return nil}
-            return name.contains("Apple Internal Keyboard") ? "MacBook keyboard":name
-        }
-        return Set(names).sorted { a,b in
-            if a=="MacBook keyboard"{return b != a}
-            if b=="MacBook keyboard"{return false}
-            return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
-        }
-    }
-}
-
 /// Physical modifier keys have distinct macOS virtual key codes even when
 /// the aggregate modifier flag is shared by their left and right versions.
 struct ShortcutModifier {

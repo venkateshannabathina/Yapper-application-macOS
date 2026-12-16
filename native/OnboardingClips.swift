@@ -67,26 +67,6 @@ extension OB {
         }
     }
 
-    /// Text that reveals left to right at a fixed width, with a caret while it types.
-    private struct Reveal: View {
-        let text: String
-        let progress: Double
-        var font: Font
-        var color: Color = Tone.ink
-        var caret: Color = Tone.blue
-        var body: some View {
-            ZStack(alignment: .leading) {
-                Text(text).font(font).hidden()
-                HStack(spacing: 1) {
-                    Text(typed(text, progress)).font(font).foregroundStyle(color)
-                    if progress > 0 && progress < 1 {
-                        RoundedRectangle(cornerRadius: 1).fill(caret).frame(width: 2, height: 18)
-                    }
-                }
-            }
-        }
-    }
-
     /// The macOS pointer, drawn.
     private struct Pointer: View {
         var body: some View {

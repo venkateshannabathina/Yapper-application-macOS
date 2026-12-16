@@ -56,15 +56,6 @@ final class FlowModel: ObservableObject {
         guard id != settings["currentSession"] as? String else{return}
         change{p in var s=p["settings"] as? [String:Any] ?? [:];s["currentSession"]=id;p["settings"]=s}
     }
-    /// Removes the session's dictations. If it was on screen, the next most recent one is shown.
-    func deleteSession(_ id:String){
-        change{p in
-            p["history"]=(p["history"] as? [[String:Any]] ?? []).filter{($0["session"] as? String ?? DictationSession.earlier) != id}
-            var s=p["settings"] as? [String:Any] ?? [:]
-            if s["currentSession"] as? String == id {s.removeValue(forKey:"currentSession")}
-            p["settings"]=s
-        }
-    }
     @Published var speechState="idle"
     @Published var speechMessage=""
     @Published var accessibility=false

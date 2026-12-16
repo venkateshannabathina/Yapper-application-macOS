@@ -12,7 +12,6 @@ enum Ink {
     static let sidebar = Palette.sidebar              // #332B29 — same as the Siri sidebar
     static let card = Palette.hex(0x343030)           // raised surface, one step above the page
     static let control = Palette.hex(0x4A4442)        // soft button fill
-    static let controlHover = Palette.hex(0x544C4A)   // = Siri selection
     static let selection = Palette.selection          // #544C4A — sidebar selection capsule
     static let line = Color.white.opacity(0.06)       // hairline between rows
     static let edge = Palette.divider                 // #514A49 — sidebar trailing hairline
@@ -24,8 +23,6 @@ enum Ink {
 // MARK: - Type (system font, matching the Siri window — no serif, no custom face)
 
 enum Type {
-    /// Kept so the app's launch code can call it; the settings UI uses the system font now.
-    static func registerFonts() {}
 
     static func ui(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight)
