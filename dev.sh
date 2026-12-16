@@ -59,6 +59,7 @@ TESTS=(
     "system-audio-mix-check|native/SystemAudio.swift"
     "recording-bar|native/BarMotion.swift native/BarSurface.swift native/RecordingBar.swift native/AudioLevelMeter.swift native/IslandNotice.swift"
     "island-notice-check|native/IslandNotice.swift native/Island.swift native/BarMotion.swift native/AudioOutputs.swift native/LiveMode.swift native/AudioHardware.swift"
+    "saved-file-check|native/SavedFile.swift"
     "session-file-check|native/SessionFile.swift native/AccountProtocol.swift native/DataFolder.swift"
     "shortcut-config-check|native/Shortcuts.swift native/FnKey.swift native/MouseButtons.swift native/Microphones.swift native/AudioHardware.swift"
     "speech-attempts-check|native/SpeechAttempts.swift"

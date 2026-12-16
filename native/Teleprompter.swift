@@ -27,7 +27,12 @@ final class TeleprompterModel: ObservableObject {
     private var file: URL { DataFolder.url().appendingPathComponent("teleprompter.json") }
 
     private init() {
-        if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode([Script].self, from: data) { scripts = saved }
+        switch SavedFile.load([Script].self, from: file) {
+        case .loaded(let saved): scripts = saved
+        case .missing: break
+        case .unreadable(let kept, let error):
+            Self.log.error("Couldn't read scripts, kept the file at \(kept?.path ?? "its old place", privacy: .public): \(String(describing: error), privacy: .public)")
+        }
     }
     private func save() {
         do {
