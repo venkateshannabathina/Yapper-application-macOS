@@ -53,5 +53,34 @@ import Foundation
         let off = SpeechAttempts.emptyResult(error: SpeechAttempts.dictationOff)
         assert(off.pill == "Turn on Dictation" && off.detail.contains("System Settings → Keyboard → Dictation"))
         print("PASS: a recognizer failure says so; only an empty result says \"Didn't catch that\".")
+
+        // One piece through its tries: a failed Mac try is retried on the server, whose text wins
+        // and counts as a strike against the Mac's model.
+        let macFailed = ChunkTries.Failure(domain: "kAFAssistantErrorDomain", code: 1101, message: "Model failed")
+        var piece = ChunkTries(); piece.onDevice = true
+        assert(piece.finish(error: macFailed, meaningful: true) == .retry && piece.attempt == 1)
+        piece.onDevice = false; piece.partial = " Hello there "
+        assert(piece.finish(error: nil, meaningful: true) == .done(text: "Hello there", serverRecovered: true))
+        assert(piece.failure == "Model failed")
+        // "No speech" on the Mac isn't a strike; silence is never retried.
+        var quiet = ChunkTries(); quiet.onDevice = true
+        assert(quiet.finish(error: .init(domain: "kAFAssistantErrorDomain", code: 1110, message: "No speech"), meaningful: true) == .retry)
+        quiet.onDevice = false; quiet.partial = "Hi"
+        assert(quiet.finish(error: nil, meaningful: true) == .done(text: "Hi", serverRecovered: false))
+        assert(quiet.failure == nil)
+        var silence = ChunkTries()
+        assert(silence.finish(error: nil, meaningful: false) == .done(text: "", serverRecovered: false))
+        // The server fails offline: the last try goes back to the Mac, and the longer earlier text wins over a failure.
+        var offline = ChunkTries(); offline.onDevice = true; offline.partial = "partial words here"
+        assert(offline.finish(error: macFailed, meaningful: true) == .retry)
+        offline.onDevice = false
+        assert(offline.finish(error: macFailed, meaningful: true) == .retry && offline.attempt == 2)
+        offline.onDevice = true; offline.partial = "partial"
+        assert(offline.finish(error: macFailed, meaningful: true) == .done(text: "partial words here", serverRecovered: false))
+        // macOS Dictation off: no retry, and the piece says how to turn it on.
+        var turnedOff = ChunkTries(); turnedOff.onDevice = true
+        assert(turnedOff.finish(error: .init(domain: "kLSRErrorDomain", code: 201, message: "disabled"), meaningful: true) == .done(text: "", serverRecovered: false))
+        assert(turnedOff.failure == SpeechAttempts.dictationOff)
+        print("PASS: a piece's tries: server retry, offline fallback, no-speech, silence and Dictation off.")
     }
 }

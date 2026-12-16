@@ -73,3 +73,60 @@ struct SpeechAttempts {
         return ("Couldn't transcribe", "Speech recognition failed: \(reason)")
     }
 }
+
+/// One piece of a recording through its tries (see SpeechAttempts): where the current try runs,
+/// what it heard, and the first real failure. Every piece starts with a fresh value.
+struct ChunkTries {
+    /// A recognizer failure, reduced to what the retry rules read.
+    struct Failure { let domain: String; let code: Int; let message: String }
+
+    enum Outcome: Equatable {
+        /// Run `recognize` again: `attempt` has moved on.
+        case retry
+        /// The piece is finished with `text` (possibly empty). `serverRecovered` is true when
+        /// Apple's server recognized it after this Mac's first try really failed: one strike
+        /// for `SpeechAttempts.retryRecognized`.
+        case done(text: String, serverRecovered: Bool)
+    }
+
+    /// 0 the first try, 1 the retry, 2 the last try.
+    private(set) var attempt = 0
+    /// Whether the current try runs on this Mac.
+    var onDevice = false
+    /// Whether macOS 26's engine (ModernSpeech) already had its go at this piece.
+    var modernTried = false
+    /// What the current try has recognized so far.
+    var partial = ""
+    /// The first real failure among the tries: a later "no speech" doesn't hide it.
+    private(set) var failure: String?
+    /// The longest text an earlier try heard, kept in case a later one fails with less.
+    private var earlierText = ""
+    private var firstTryOnDevice = false
+    /// Whether the first try's failure says something about the Mac's model (not "no speech").
+    private var firstTryCounts = false
+
+    /// Ends the current try with `error` (nil when it finished cleanly). `meaningful` is false
+    /// for a piece that is only silence, which is never retried.
+    mutating func finish(error: Failure?, meaningful: Bool) -> Outcome {
+        let text = partial.trimmingCharacters(in: .whitespacesAndNewlines)
+        let noSpeech = error.map { SpeechAttempts.isNoSpeech(domain: $0.domain, code: $0.code) } ?? false
+        let dictationOff = error.map { SpeechAttempts.isDictationOff(domain: $0.domain, code: $0.code) } ?? false
+        if let error, !noSpeech, failure == nil {
+            failure = dictationOff ? SpeechAttempts.dictationOff : error.message
+        }
+        if meaningful, !dictationOff,
+           SpeechAttempts.shouldRetry(attempt: attempt, failed: error != nil, empty: text.isEmpty,
+                                      firstTryOnDevice: attempt == 0 ? onDevice : firstTryOnDevice) {
+            if text.count > earlierText.count { earlierText = text }
+            if attempt == 0 {
+                firstTryOnDevice = onDevice
+                firstTryCounts = error != nil && !noSpeech
+            }
+            attempt += 1
+            return .retry
+        }
+        let recovered = attempt == 1 && !onDevice && error == nil && !text.isEmpty && firstTryOnDevice && firstTryCounts
+        let best = text.isEmpty || (error != nil && earlierText.count > text.count) ? earlierText : text
+        return .done(text: best, serverRecovered: recovered)
+    }
+}
