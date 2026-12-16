@@ -7,6 +7,8 @@
 #   ./release.sh preview 0.6    Release 0.6 signed with "Yapper Local Dev" instead: not notarized,
 #                               so people allow it once (Privacy & Security → Open Anyway)
 #   ./release.sh publish        Copy the DMGs and appcast.xml into the website (YAPPER_SITE_DIR)
+#   ./release.sh notarize-test  Build with the Developer ID and have Apple notarize it, as a dry run:
+#                               no version bump, no DMG, no appcast. Leaves build/Yapper.app stapled.
 #
 # Settings: release.env. Results in build/releases/: Yapper-<version>.dmg and appcast.xml.
 # Publish them to the website; every installed copy then updates itself. Release notes: put
@@ -175,6 +177,31 @@ release() {
     say "The development build was replaced by the release; ./dev.sh run brings it back."
 }
 
+# A dry run of the signing and notarization half of a release, to check the certificate,
+# the notary login and that Apple accepts the app. Changes no version and publishes nothing.
+notarize_test() {
+    local missing=0
+    [ -n "$(developer_id)" ] || { printf '  ✗ No Developer ID Application certificate in your Keychain.\n'; missing=1; }
+    xcrun notarytool history --keychain-profile "$YAPPER_NOTARY_PROFILE" >/dev/null 2>&1 \
+        || { printf '  ✗ No notarization login "%s" (see ./release.sh check).\n' "$YAPPER_NOTARY_PROFILE"; missing=1; }
+    [ -d vendor/Sparkle/Sparkle.framework ] || { printf '  ✗ Sparkle missing: ./release.sh setup\n'; missing=1; }
+    [ "$missing" = 0 ] || die "Fix the items above, then run this again."
+    local identity app=build/Yapper.app work
+    identity=$(developer_id)
+    say "Building with the Developer ID (test, version unchanged) ..."
+    rm -rf build/native-stage.*
+    YAPPER_RELEASE=1 YAPPER_SIGN_IDENTITY="$identity" YAPPER_BUNDLE_ID="$YAPPER_BUNDLE_ID" YAPPER_FEED_URL="$YAPPER_FEED_URL" ./build.sh
+    work=$(mktemp -d "${TMPDIR:-/tmp}/yapper-notarize-test.XXXXXX")
+    ditto -c -k --keepParent "$app" "$work/Yapper.zip"
+    notarize "$work/Yapper.zip"
+    rm -rf "$work"
+    xcrun stapler staple "$app"
+    xcrun stapler validate "$app"
+    spctl --assess --type execute --verbose=4 "$app"
+    say "Apple notarized the test build and Gatekeeper accepts it. You're ready for ./release.sh <version>."
+    say "(build/Yapper.app is now this release-ID build; ./dev.sh run brings the development build back.)"
+}
+
 # Copies the release files into the website and points its download links at the newest DMG
 # (any href="downloads/Yapper-<version>.dmg"). Commit and push the website yourself.
 publish() {
@@ -199,6 +226,7 @@ case "${1:-}" in
     setup) setup ;;
     preview) [ -n "${2:-}" ] || die "Give a version: ./release.sh preview 0.6"; release "$2" preview ;;
     publish) publish ;;
-    ""|-h|--help|help) sed -n '2,13p' "$0" ;;
+    notarize-test) notarize_test ;;
+    ""|-h|--help|help) sed -n '2,15p' "$0" ;;
     *) release "$1" ;;
 esac
