@@ -30,8 +30,8 @@ final class PrompterListener {
         self.locale = locale
         generation += 1
         let mine = generation
-        SFSpeechRecognizer.requestAuthorization { status in
-            DispatchQueue.main.async { [weak self] in
+        SFSpeechRecognizer.requestAuthorization { [weak self] status in
+            DispatchQueue.main.async {
                 guard let self, self.generation == mine else { return }
                 Self.log.notice("Speech authorization: \(status.rawValue)")
                 guard status == .authorized else {
@@ -108,7 +108,7 @@ final class PrompterListener {
                 }
                 guard let target = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { throw CancellationError() }
                 let analyzer = SpeechAnalyzer(modules: [transcriber])
-                let ok = await MainActor.run { () -> Bool in
+                let ok = await MainActor.run { [weak self] () -> Bool in
                     guard let self, self.generation == mine else { return false }
                     var converter: AVAudioConverter?
                     return self.startMicrophone { buffer in
