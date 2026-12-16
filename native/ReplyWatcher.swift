@@ -32,7 +32,7 @@ enum ReplyWatcher {
         func poll() {
             guard NSRunningApplication(processIdentifier: pid) != nil else { finish(nil); return }
             let page = read(app)
-            let answer = page.flatMap { reply(in: $0.lines, after: sent) } ?? []
+            let answer = page.flatMap { ReplyMatch.reply(in: $0.lines, after: sent) } ?? []
             let count = page.map { ReplyMatch.occurrences(in: $0.lines, of: sent) } ?? 0
             if baseline == nil { baseline = .init(answer: answer, count: count) }
             let busy = page?.busy ?? false
@@ -87,9 +87,6 @@ enum ReplyWatcher {
         if let composer { page.lines = Array(page.lines[..<composer]) }
         return page
     }
-
-    /// The lines after the last appearance of the sent message: the newest answer.
-    static func reply(in lines: [String], after sent: String) -> [String]? { ReplyMatch.reply(in: lines, after: sent) }
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> AXUIElement? {
         var value: CFTypeRef?
