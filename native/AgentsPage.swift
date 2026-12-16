@@ -43,15 +43,13 @@ struct AgentsPage: View {
                         .buttonStyle(SoftButtonStyle())
                         .disabled(claude == .notInstalled || claude == .unreadable)
                 }
-                ForEach(YapperSettingsStore.Agent.allCases.filter { $0 != .claude }) { agent in
-                    let connected = settings.isConnected(agent)
-                    SettingsRow(title: agent.name,
-                                hint: connected ? "Connected" : "Not connected") {
-                        Button(connected ? "Disconnect" : "Connect") {
-                            settings.toggleConnection(agent)
-                        }
-                        .buttonStyle(SoftButtonStyle())
-                    }
+                // ChatGPT needs no connecting: a dictation that starts with its name goes to its app (AgentRoute).
+                SettingsRow(title: "ChatGPT",
+                            hint: Agent.chatGPT.appURL == nil ? "Install the ChatGPT app first." : "Say \u{201C}ChatGPT, \u{2026}\u{201D} to send to it.") {
+                    EmptyView()
+                }
+                ForEach(["Codex", "Antigravity"], id: \.self) { name in
+                    SettingsRow(title: name, hint: "Coming soon.") { EmptyView() }
                 }
             }
 

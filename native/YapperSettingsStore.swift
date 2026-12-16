@@ -29,19 +29,7 @@ final class YapperSettingsStore {
     /// Dictations also record what this Mac plays, like the other side of a call (SystemAudio.swift).
     var systemAudio: Bool { didSet { save("systemAudio", systemAudio) } }
 
-    // MARK: Agents (placeholder until the MCP connection flow exists)
-    enum Agent: String, CaseIterable, Identifiable {
-        case claude, chatGPT, codex, antigravity
-        var id: Self { self }
-        var name: String {
-            switch self {
-            case .claude: "Claude"
-            case .chatGPT: "ChatGPT"
-            case .codex: "Codex"
-            case .antigravity: "Antigravity"
-            }
-        }
-    }
+    // MARK: Agents
     enum SummaryStyle: String, CaseIterable, Identifiable {
         case adhd, detailed
         var id: Self { self }
@@ -59,7 +47,6 @@ final class YapperSettingsStore {
             }
         }
     }
-    var connectedAgents: Set<String> { didSet { save("connectedAgents", Array(connectedAgents)) } }
     var summaryStyle: SummaryStyle { didSet { save("summaryStyle", summaryStyle.rawValue) } }
     var readAloud: ReadAloud { didSet { save("readAloud", readAloud.rawValue) } }
     /// The voice summaries are read in: "" (Automatic), "edge:<Edge voice>", or a Mac voice's
@@ -81,7 +68,7 @@ final class YapperSettingsStore {
 
     private init() {
         autoSend = true; sendKey = .returnKey; silenceStop = .off; sounds = true; systemAudio = false
-        connectedAgents = []; summaryStyle = .adhd; readAloud = .handsFreeOnly; readingVoice = ""
+        summaryStyle = .adhd; readAloud = .handsFreeOnly; readingVoice = ""
         readingRate = 0; readingPitch = 0; readingVolume = 1
     }
 
@@ -100,7 +87,6 @@ final class YapperSettingsStore {
         silenceStop = SilenceStop(rawValue: s["silenceStop"] as? Int ?? 0) ?? .off
         sounds = s["sounds"] as? Bool ?? true
         systemAudio = s["systemAudio"] as? Bool ?? false
-        connectedAgents = Set(s["connectedAgents"] as? [String] ?? [])
         summaryStyle = SummaryStyle(rawValue: s["summaryStyle"] as? String ?? "") ?? .adhd
         readAloud = ReadAloud(rawValue: s["readAloud"] as? String ?? "") ?? .handsFreeOnly
         readingVoice = s["readingVoice"] as? String ?? ""
@@ -112,14 +98,6 @@ final class YapperSettingsStore {
     private func save(_ key: String, _ value: Any) {
         guard !loading, let model else { return }
         model.setSetting(key, value)
-    }
-
-    func isConnected(_ agent: Agent) -> Bool { connectedAgents.contains(agent.rawValue) }
-
-    /// Placeholder until the MCP connection flow exists: records the user's choice only.
-    func toggleConnection(_ agent: Agent) {
-        if connectedAgents.contains(agent.rawValue) { connectedAgents.remove(agent.rawValue) }
-        else { connectedAgents.insert(agent.rawValue) }
     }
 }
 
