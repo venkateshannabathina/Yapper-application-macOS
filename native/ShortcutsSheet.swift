@@ -35,7 +35,7 @@ struct ShortcutsSheet: View {
                     ShortcutSection(model: model, role: .handsFree, title: "Hands-free mode",
                                     desc: "Press to start, press again to stop.")
                     if model.shortcutCapture != nil {
-                        Text("Press your keys together, then release to confirm. Esc cancels.")
+                        Text("Press your keys together, or a mouse button (pointer over this window), then release to confirm. Esc cancels.")
                             .font(Type.rowHint).foregroundStyle(Ink.muted)
                     }
                     if !model.shortcutError.isEmpty {
@@ -178,7 +178,7 @@ private struct RecordingField: View {
             HStack(spacing: 6) {
                 if labels.isEmpty {
                     Image(systemName: "keyboard").font(.system(size: 12)).foregroundStyle(recordingAccent)
-                    Text("Press keys…").font(Type.rowHint).foregroundStyle(recordingAccent)
+                    Text("Press keys or a mouse button…").font(Type.rowHint).foregroundStyle(recordingAccent)
                 } else {
                     ForEach(labels.indices, id: \.self) { KeyCap(text: labels[$0]) }
                 }

@@ -20,22 +20,26 @@ extension OB {
         /// Set for keys that arrive as modifier changes (fn, Option, Command…); nil for ordinary keys.
         var flag: NSEvent.ModifierFlags?
         var isFn: Bool
+        /// Set when the key is an extra mouse button (see ShortcutBinding.mouseButton).
+        var mouseButton: Int? = nil
         static let fn = TalkKey(label: "fn", keyCode: 63, flag: .function, isFn: true)
 
-        init(label: String, keyCode: UInt16, flag: NSEvent.ModifierFlags?, isFn: Bool) {
-            self.label = label; self.keyCode = keyCode; self.flag = flag; self.isFn = isFn
+        init(label: String, keyCode: UInt16, flag: NSEvent.ModifierFlags?, isFn: Bool, mouseButton: Int? = nil) {
+            self.label = label; self.keyCode = keyCode; self.flag = flag; self.isFn = isFn; self.mouseButton = mouseButton
         }
         init(_ binding: ShortcutBinding?) {
             guard let binding, !binding.isFn else { self = .fn; return }
             let label = binding.labels.joined(separator: " ")
-            if binding.modifierKeys.count == 1, let key = binding.modifierKeys.first {
+            if let button = binding.mouseButton {
+                self.init(label: label, keyCode: UInt16.max, flag: nil, isFn: false, mouseButton: button)
+            } else if binding.modifierKeys.count == 1, let key = binding.modifierKeys.first {
                 let flags: [UInt32: NSEvent.ModifierFlags] = [54: .command, 55: .command, 58: .option, 61: .option, 56: .shift, 60: .shift, 59: .control, 62: .control]
                 self.init(label: label, keyCode: UInt16(key), flag: flags[key], isFn: false)
             } else {
                 self.init(label: label, keyCode: UInt16(binding.keyCode), flag: nil, isFn: false)
             }
         }
-        static func == (a: TalkKey, b: TalkKey) -> Bool { a.label == b.label && a.keyCode == b.keyCode }
+        static func == (a: TalkKey, b: TalkKey) -> Bool { a.label == b.label && a.keyCode == b.keyCode && a.mouseButton == b.mouseButton }
     }
 
     /// A practice dictation: waiting for you, listening, finishing, typing, done.
@@ -282,9 +286,16 @@ extension OB {
         /// key themselves, only in this window.
         func startKeyMonitor() {
             guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp, .otherMouseDown, .otherMouseUp]) { [weak self] event in
                 guard let self, !self.flow.shortcutEditorOpen else { return event }
                 let key = self.talkKey
+                // Mouse events have no key code (reading one raises an exception): sort them first.
+                if event.type == .otherMouseDown || event.type == .otherMouseUp {
+                    guard let button = key.mouseButton, event.buttonNumber == button else { return event }
+                    self.setKey(event.type == .otherMouseDown)
+                    return nil
+                }
+                guard key.mouseButton == nil else { return event }
                 guard event.keyCode == key.keyCode else { return event }
                 if let flag = key.flag {
                     guard event.type == .flagsChanged else { return event }

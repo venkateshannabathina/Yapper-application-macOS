@@ -90,6 +90,54 @@ import Carbon
         _=reader.modifier(code:ctrl,flags:.control)
         if case .complete(let captured)=reader.modifier(code:ctrl,flags:[]){assert(captured == .controlSpace)}else{fatalError("Expected chord when modifier was pressed second")}
 
+        // Keys swapped in System Settings → Keyboard → Modifier Keys (common on Windows-layout
+        // keyboards) or by Karabiner: the event names the physical key, the flags the new one.
+        let lcmd=UInt32(kVK_Command), lopt=UInt32(kVK_Option)
+        let cmdLeftFlag=NSEvent.ModifierFlags(rawValue:NSEvent.ModifierFlags.command.rawValue|0x0008)
+        var swapped=ShortcutModifierState()
+        assert(swapped.update(code:lopt,flags:cmdLeftFlag)==true && swapped.pressed==[lcmd])
+        assert(swapped.update(code:lopt,flags:[])==false && swapped.pressed.isEmpty)
+        assert(swapped.update(code:lopt,flags:.command)==true && swapped.pressed==[lcmd])   // no side bits
+        assert(swapped.update(code:lopt,flags:[])==false && swapped.pressed.isEmpty)
+        assert(swapped.update(code:57,flags:.control)==true && swapped.pressed==[ctrl])      // Caps Lock made Control
+        assert(swapped.update(code:57,flags:[])==false && swapped.pressed.isEmpty)
+        // An ordinary press still reads as before, and Fn is never taken from other keys' flags.
+        var plain=ShortcutModifierState()
+        assert(plain.update(code:UInt32(kVK_Function),flags:.function)==true)
+        assert(plain.update(code:lopt,flags:.option)==true && plain.pressed==[UInt32(kVK_Function),lopt])
+        assert(plain.update(code:lopt,flags:.function)==false && plain.pressed==[UInt32(kVK_Function)])
+        var swapReader=ShortcutCaptureReader()
+        if case .changed(let labels)=swapReader.modifier(code:lopt,flags:cmdLeftFlag){assert(labels==["Left Command"])}else{fatalError("Expected swapped key")}
+        if case .complete(let captured)=swapReader.modifier(code:lopt,flags:[]){assert(captured.modifierKeys==[lcmd])}else{fatalError("Expected swapped capture")}
+
+        // Mouse buttons: middle, back, forward and more, alone or with modifiers; never left/right.
+        let back=ShortcutBinding.mouse(3), optForward=ShortcutBinding.mouse(4,modifiers:UInt32(optionKey))
+        assert(back.validationError==nil && optForward.validationError==nil && ShortcutBinding.mouse(2).validationError==nil)
+        assert(ShortcutBinding.mouse(0).validationError != nil && ShortcutBinding.mouse(1).validationError != nil)
+        assert(back.labels==["Mouse Back"] && optForward.labels==["⌥","Mouse Forward"] && ShortcutBinding.mouse(5).labels==["Mouse Button 6"])
+        assert(ShortcutBinding(back.json)==back && ShortcutBinding(optForward.json)==optForward)
+        assert(back.identity != ShortcutBinding.mouse(3,modifiers:UInt32(optionKey)).identity)
+        let mouseConfig=ShortcutConfiguration(hold:[back],handsFree:[optForward])
+        assert(mouseConfig.validationError==nil && ShortcutConfiguration(settings:["shortcuts":mouseConfig.json])==mouseConfig)
+        assert(ShortcutConfiguration(hold:[back],handsFree:[back]).validationError != nil)
+        var mouseReader=ShortcutCaptureReader()
+        assert({if case .none=mouseReader.mouse(button:0,down:true,flags:[]){return true};return false}())
+        if case .changed(let labels)=mouseReader.mouse(button:3,down:true,flags:[]){assert(labels==["Mouse Back"])}else{fatalError("Expected mouse preview")}
+        if case .complete(let captured)=mouseReader.mouse(button:3,down:false,flags:[]){assert(captured==back)}else{fatalError("Expected mouse capture")}
+        mouseReader=ShortcutCaptureReader()
+        _=mouseReader.modifier(code:lopt,flags:.option)
+        _=mouseReader.mouse(button:4,down:true,flags:.option)
+        if case .complete(let captured)=mouseReader.mouse(button:4,down:false,flags:.option){assert(captured==optForward)}else{fatalError("Expected modifier + mouse")}
+        mouseReader=ShortcutCaptureReader()
+        _=mouseReader.mouse(button:4,down:true,flags:[])
+        if case .changed(let labels)=mouseReader.modifier(code:lopt,flags:.option){assert(labels==["⌥","Mouse Forward"])}else{fatalError("Expected modifier joining mouse")}
+        if case .error=mouseReader.keyDown(.controlSpace){}else{fatalError("A key with a mouse button is refused")}
+
+        // Plain keys that type nothing (F13, Page Up…), which mice and macro pads send, are allowed.
+        assert(ShortcutBinding(keyCode:UInt32(kVK_F13),modifiers:0,name:"F13").validationError==nil)
+        assert(ShortcutBinding(keyCode:UInt32(kVK_PageUp),modifiers:0,name:"Page Up").validationError==nil)
+        assert(ShortcutBinding(keyCode:UInt32(kVK_ANSI_5),modifiers:0,name:"5").validationError != nil)
+
         _=NSApplication.shared
         var started=0,ended=0,toggled=0
         let router=GlobalShortcutRouter()
@@ -128,6 +176,32 @@ import Carbon
         assert(synced.missedRelease(code:UInt32(kVK_Function),flags:.function))
         assert(!synced.sync(flags:.function) && synced.pressed==[UInt32(kVK_Function)])
         assert(synced.sync(flags:[]) && synced.pressed.isEmpty)
+        // Mouse shortcuts through the router: exact modifiers, release ends the hold, a lost
+        // release is let go once macOS says the button is up.
+        let mouseRouter=GlobalShortcutRouter()
+        var mStarted=0,mEnded=0,mToggled=0
+        mouseRouter.onHoldDown={mStarted+=1;return true};mouseRouter.onHoldUp={mEnded+=1};mouseRouter.onToggle={mToggled+=1}
+        assert(mouseRouter.configure(mouseConfig)==nil)
+        mouseRouter.handleMouse(button:3,down:true,flags:.option)      // wrong modifiers: not Back
+        mouseRouter.handleMouse(button:3,down:false,flags:.option)
+        assert(mStarted==0)
+        mouseRouter.handleMouse(button:3,down:true,flags:[])
+        mouseRouter.handleMouse(button:3,down:true,flags:[])           // duplicate press
+        assert(mStarted==1 && mEnded==0)
+        mouseRouter.handleMouse(button:3,down:false,flags:[])
+        assert(mEnded==1)
+        mouseRouter.handleMouse(button:4,down:true,flags:.option)
+        mouseRouter.handleMouse(button:4,down:false,flags:[])         // Option let go first: still ends
+        assert(mToggled==1)
+        mouseRouter.handleMouse(button:3,down:true,flags:[])
+        mouseRouter.syncMouse(pressedButtons:1<<3)                      // still held
+        assert(mEnded==1)
+        mouseRouter.syncMouse(pressedButtons:0)                         // its release was lost
+        assert(mEnded==2)
+        mouseRouter.suspend()
+        mouseRouter.handleMouse(button:3,down:true,flags:[])
+        assert(mStarted==2)
+
         router.suspend()
         router.handleModifier(code:right,flags:rightFlag)
         assert(started==3)
@@ -161,7 +235,7 @@ import Carbon
         let bluetooth=HeadsetRemote(name:"headsu",transport:"Bluetooth",usages:[U(page:12,usage:1)])
         assert(!bluetooth.isHeadsetRemote(audioInputs:["headsu"]))
         print("PASS headset remotes: mouse and keyboard never claimed; jack, USB headsets and USB-C earphones are")
-        print("PASS shortcuts: legacy JSON, standalone left/right modifiers, aggregate external keyboard flags, live chord/release capture, registered hold/toggle and suspension")
+        print("PASS shortcuts: mouse buttons, swapped modifier keys, plain F13/Page Up; legacy JSON, standalone left/right modifiers, aggregate external keyboard flags, live chord/release capture, registered hold/toggle and suspension")
         print("PASS headset: one start and stop for a complete press despite duplicate reports")
     }
 }
