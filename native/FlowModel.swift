@@ -218,7 +218,21 @@ final class FlowModel: ObservableObject {
         if let entry=history.first(where:{$0.requestID==requestID}){onReplyAttached?(entry)}
         return true
     }
-    func recordTranscript(_ raw:String,duration:Int,extra:[String:Any]=[:])->(text:String,saved:Bool){do{let result=try store.transcript(raw,duration:duration,session:currentSessionID,extra:extra);if result.saved{profile=result.profile};return(result.text,result.saved)}catch{notify("Transcript could not be saved");return(raw,false)}}
+    func recordTranscript(_ raw:String,duration:Int,extra:[String:Any]=[:])->(text:String,saved:Bool){
+        do{
+            let result=try store.transcript(raw,duration:duration,session:currentSessionID,extra:extra)
+            // Counted for the account whether or not the history keeps it.
+            if !result.text.isEmpty{objectWillChange.send();insights.add(result.text,at:Date(),account:accountKey(),history:historyPairs)}
+            if result.saved{profile=result.profile}
+            return(result.text,result.saved)
+        }catch{notify("Transcript could not be saved");return(raw,false)}
+    }
+    /// Words, dictations and streak for the signed-in account (Insights.swift), not the history.
+    private lazy var insights=InsightsStore(folder:DataFolder.url())
+    /// Who the counts belong to: the signed-in account's id (set by Host), else this Mac.
+    var accountKey:()->String={"this-mac"}
+    private func historyPairs()->[(Date,String)]{history.map{($0.date,$0.text)}}
+    var insightsStats:DictationStats{DictationStats(insights.ledger(for:accountKey(),history:historyPairs))}
     func refreshPermissions(){
         let a=AXIsProcessTrusted(),i=CGPreflightListenEventAccess()
         let m=AVCaptureDevice.authorizationStatus(for:.audio) == .authorized,s=SFSpeechRecognizer.authorizationStatus() == .authorized

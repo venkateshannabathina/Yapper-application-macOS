@@ -22,6 +22,12 @@ struct ConversationView: View {
     }
 
     var body: some View {
+        content
+            // The counters stay even when there are no dictations on this Mac.
+            .overlay(alignment: .top) { StatBar(stats: model.insightsStats) }
+    }
+
+    @ViewBuilder private var content: some View {
         if model.history.isEmpty {
             VStack(spacing: 6) {
                 Text("Yapper").font(Fonts.answer).foregroundStyle(Palette.answerText)
@@ -55,7 +61,6 @@ struct ConversationView: View {
             }
             .scrollIndicators(.automatic)
             .toolbarTopEdge()
-            .overlay(alignment: .top) { StatBar(stats: DictationStats(model.history.map { ($0.date, $0.text) })) }
         }
     }
 }

@@ -18,6 +18,14 @@ import Foundation
         assert(yesterday.streak == 2)
         let gap = DictationStats([(ago(0), "a"), (ago(2), "b")], now: now, calendar: calendar)
         assert(gap.streak == 1)
-        print("PASS insights: dictations, words, last 7 days and streak")
+        // The ledger keeps the same counts, and keeps them when the history is gone.
+        var ledger = InsightsLedger.seeded(from: [(ago(0.1), "hello there world"), (ago(1), "two  words"), (ago(2), "one"), (ago(10), "old words here now")], calendar: calendar)
+        assert(DictationStats(ledger, now: now, calendar: calendar) == stats)
+        ledger.add("three more words", at: now, calendar: calendar)
+        let after = DictationStats(ledger, now: now, calendar: calendar)
+        assert(after.dictations == 5 && after.totalWords == 13 && after.streak == 3)
+        let saved = try! JSONDecoder().decode(InsightsLedger.self, from: JSONEncoder().encode(ledger))
+        assert(saved == ledger)
+        print("PASS insights: dictations, words, last 7 days and streak; ledger survives without history")
     }
 }

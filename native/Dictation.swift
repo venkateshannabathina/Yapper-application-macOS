@@ -58,7 +58,22 @@ final class Dictation: NSObject {
         case .headset, .bluetoothEarbuds: .live
         }
     }
-    private var phase = Phase.idle
+    private var phase = Phase.idle {
+        didSet { if phase != oldValue { phaseSince = ProcessInfo.processInfo.systemUptime; armWatchdog() } }
+    }
+    /// When the current phase began, so a dictation that never finishes can't block the keys.
+    private var phaseSince = ProcessInfo.processInfo.systemUptime
+    private var watchdog: DispatchWorkItem?
+    /// How long each phase may last before Yapper gives up on it and gets ready again. Recording
+    /// has no limit (Hands-free and Live can run long); the waits after it do.
+    private static func limit(_ phase: Phase) -> TimeInterval? {
+        switch phase {
+        case .idle, .recording: nil
+        case .requesting: 12
+        case .processing: 60
+        case .delivering: 25
+        }
+    }
     private var generation = UUID()
     private var localMicrophone: LocalMicrophoneCapture?
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -98,7 +113,12 @@ final class Dictation: NSObject {
     private var recoveryPanel: NSPanel?
     private let meter=AudioLevelMeter()
     private lazy var recordingBar=RecordingBar(meter:meter,primary:{[weak self] in self?.toggleHandsFree()},stop:{[weak self] in self?.stop()},
-                                               cancel:{[weak self] in self?.cancel()},live:{[weak self] in self?.toggleLive()})
+                                               cancel:{[weak self] in self?.cancel()},live:{[weak self] in self?.toggleLive()},
+                                               teleprompter:{ MainActor.assumeIsolated { TeleprompterModel.shared.toggle() } })
+    /// Where the pill is on screen, if it's showing.
+    var pillRect: NSRect? { recordingBar.pillScreenRect }
+    /// The pill's teleprompter button is lit while the prompter is open.
+    func setTeleprompter(_ on: Bool) { recordingBar.setTeleprompter(on) }
     /// Ends an earbud-mic recording when the user stops talking (see `watchForSilence`).
     private var silenceWatch: Timer?
     private lazy var bluetoothEarbuds:BluetoothEarbuds={
@@ -185,11 +205,13 @@ final class Dictation: NSObject {
     /// The hold shortcut (Fn) went down. Held, it dictates; double-tapped, it starts Hands-free;
     /// pressed during Hands-free, it stops it. True when this press is a hold (its release stops it).
     private func holdDown() -> Bool {
+        recoverIfStuck()
         let busy = phase == .requesting || phase == .recording
         if busy && (trigger == .handsFree || trigger == .button) { stop(); return false }
         guard phase == .idle else {
             // Still transcribing or pasting the last dictation: say so rather than ignore the key.
             if phase == .processing || phase == .delivering { recordingBar.flash("Still finishing the last one", restoring: true) }
+            log.notice("Shortcut pressed while \(String(describing: self.phase), privacy: .public) for \(Int(ProcessInfo.processInfo.systemUptime - self.phaseSince))s")
             return false
         }
         if holdTaps.pressed(at: ProcessInfo.processInfo.systemUptime) { begin(.handsFree); return false }
@@ -652,6 +674,40 @@ final class Dictation: NSObject {
 
     /// `pill` is the short reason shown on the recording bar for a moment; the bar is the only
     /// place a failed dictation is visible when Yapper's window isn't in front.
+    /// A phase that outlived its limit (a recogniser or paste that never called back, often after
+    /// Bluetooth audio switched): end it, keep any text for copying, and be ready for the next
+    /// press. Without this, the shortcut stayed dead until Yapper was restarted.
+    private func armWatchdog() {
+        watchdog?.cancel(); watchdog = nil
+        guard let limit = Self.limit(phase) else { return }
+        let stuck = phase, id = generation
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.phase == stuck, self.generation == id || stuck == .delivering else { return }
+            self.recoverIfStuck(force: true)
+        }
+        watchdog = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: work)
+    }
+
+    private func recoverIfStuck(force: Bool = false) {
+        guard let limit = Self.limit(phase) else { return }
+        let age = ProcessInfo.processInfo.systemUptime - phaseSince
+        guard force || age >= limit else { return }
+        log.error("Dictation stuck in \(String(describing: self.phase), privacy: .public) for \(Int(age))s; resetting")
+        switch phase {
+        case .delivering:
+            let text = lastTranscript
+            if let id = deliveryID { finishInHub(id) } else { deliveryID = nil; target = nil; phase = .idle; recordingBar.show(.resting); onState("idle", "") }
+            if !text.isEmpty { showRecovery(text) }
+        case .processing where !assembled.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            let text = assembled
+            fail("Transcribing took too long. What was heard is ready to copy.", pill: "Took too long")
+            showRecovery(text)
+        default:
+            fail("Yapper stopped waiting and is ready again.", pill: "Try again")
+        }
+    }
+
     private func fail(_ detail: String, pill: String) {
         log.notice("Dictation failed: \(detail, privacy: .public)")
         resetSession()

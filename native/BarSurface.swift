@@ -21,8 +21,8 @@ private enum BarTypography {
 /// Icons and labels remain upright at every dock.
 final class BarSurface: NSView {
     /// notice: a click on the open island; noticeButton: its button ("Switch", ↩).
-    enum Action { case primary, secondary, finish, cancel, notice, noticeButton, none }
-    enum Tooltip: Equatable { case dictate, secondary, finish, cancel }
+    enum Action { case primary, secondary, teleprompter, finish, cancel, notice, noticeButton, none }
+    enum Tooltip: Equatable { case dictate, secondary, teleprompter, finish, cancel }
     var edge: RecordingBar.Edge = .bottom
     var mode: RecordingBar.Mode = .resting { didSet { updateAccessibility() } }
     var visualStyle = BarAppearance.idle
@@ -36,6 +36,8 @@ final class BarSurface: NSView {
     var hiddenForDrag = false
     /// How red the pill is: 1 while Live dictate is on (RecordingBar blinks it twice as Live starts).
     var liveTint = 0.0
+    /// The teleprompter button, left of the mic: shown on hover, and kept (lit) while the prompter is open.
+    var teleprompterOn = false
     /// The notice the pill is open for (IslandNotice.swift), its content's opacity, seconds since
     /// it opened (for its moving parts), and whether the pointer is on its button.
     var notice: IslandNotice? { didSet { noticeSerial += 1;updateAccessibility() } }
@@ -70,6 +72,7 @@ final class BarSurface: NSView {
         var noticeClock: Double
         var noticeHover: Bool
         var liveTint: Double
+        var teleprompterOn: Bool
     }
     /// Live dictate's red: the pill while Live is on, and the middle of the ring that turns it on.
     static let liveRed = NSColor(srgbRed:250/255.0,green:53/255.0,blue:50/255.0,alpha:1)   // Figma's #FA3532
@@ -99,7 +102,7 @@ final class BarSurface: NSView {
                            spinner:visualStyle.spinner>0 ? progress:0,hidden:hiddenForDrag,edge:edge,
                            notice:notice == nil ? 0:noticeSerial,noticeAlpha:notice == nil ? 0:noticeAlpha,
                            noticeClock:notice?.animated == true && noticeAlpha>0 ? noticeTime:0,noticeHover:noticeHover,
-                           liveTint:liveTint)
+                           liveTint:liveTint,teleprompterOn:teleprompterOn)
         if next != lastRendering { lastRendering=next;needsDisplay=true }
         let button=noticeAlpha>0.5 ? notice.flatMap { $0.buttonRect(in:noticeRect) }:nil
         noticeButton.isHidden=button == nil
@@ -156,6 +159,16 @@ final class BarSurface: NSView {
         return NSRect(x:center.x-size*nudge.width/2,y:center.y-size*nudge.height/2+lift,
                       width:size*nudge.width,height:size*nudge.height)
     }
+    /// How much of the teleprompter button shows: with the Live ring, on hover only.
+    var teleAlpha: Double { visualStyle.ring }
+    /// The teleprompter button: the Live ring's mirror image, on the mic's other side.
+    var teleRect: NSRect {
+        let size=30*BarMotion.clamp(visualStyle.ring)
+        let center=point(-(visualStyle.length/2+2+size/2),visualStyle.thickness/2+1)
+        let lift=visualStyle.ring>0.5 ? (edge == .top ? -nudge.lift:nudge.lift):0
+        let w=visualStyle.ring>0.5 ? nudge.width:1, h=visualStyle.ring>0.5 ? nudge.height:1
+        return NSRect(x:center.x-size*w/2,y:center.y-size*h/2+lift,width:size*w,height:size*h)
+    }
     private var buttonOffset: Double { max(0,min(36,visualStyle.length/2-11)) }
     var leftButton: NSRect { rect(-buttonOffset,visualStyle.thickness/2+1,18*visualStyle.actions,18*visualStyle.actions) }
     var rightButton: NSRect { rect(buttonOffset,visualStyle.thickness/2+1,18*visualStyle.actions,18*visualStyle.actions) }
@@ -163,6 +176,7 @@ final class BarSurface: NSView {
         switch kind {
         case .dictate: return shortcut.isEmpty ? "Dictate" : "Dictate "+shortcut
         case .secondary: return "Live dictate"
+        case .teleprompter: return teleprompterOn ? "Close teleprompter":"Teleprompter"
         case .finish: return "Finish and paste"
         case .cancel: return "Cancel"
         }
@@ -172,6 +186,7 @@ final class BarSurface: NSView {
         switch kind {
         case .dictate: target=bodyRect
         case .secondary: target=ringRect
+        case .teleprompter: target=teleRect
         case .finish: target=rightButton
         case .cancel: target=leftButton
         }
@@ -195,6 +210,7 @@ final class BarSurface: NSView {
             if rightButton.insetBy(dx:-2,dy:-2).contains(p) { return .finish }
         }
         if visualStyle.ring>0.5,ringRect.insetBy(dx:-2,dy:-2).contains(p) { return .secondary }
+        if teleAlpha>0.5,teleRect.insetBy(dx:-2,dy:-2).contains(p) { return .teleprompter }
         if bodyRect.insetBy(dx:-4,dy:-4).contains(p) { return visualStyle.actions>0.8 ? .none:.primary }
         return .none
     }
@@ -202,6 +218,7 @@ final class BarSurface: NSView {
         guard !hiddenForDrag else{return false}
         if bodyRect.insetBy(dx:-4,dy:-4).contains(p) { return true }
         if visualStyle.ring>0.05,ringRect.insetBy(dx:-4,dy:-4).contains(p) { return true }
+        if teleAlpha>0.05,teleRect.insetBy(dx:-4,dy:-4).contains(p) { return true }
         if mode == .resting,let tooltip,tooltipAlpha>0.05 {
             return tooltipRect(tooltip).insetBy(dx:-4,dy:-4).contains(p)
         }
@@ -238,6 +255,7 @@ final class BarSurface: NSView {
                 border:tint>0.001 ? rim.blended(withFraction:tint,of:Self.liveRim) ?? rim:rim,line:1)
         if a.microphone>0.001 { drawMic(at:body.center,alpha:a.microphone) }
         if a.ring>0.001 { drawRing() }
+        if teleAlpha>0.001 { drawTeleprompter() }
         if a.waveform>0.001 {
             let stride=4*a.meterSpan
             for i in heights.indices {
@@ -313,6 +331,24 @@ final class BarSurface: NSView {
         capsule(NSRect(x:r.midX-2.8*alpha,y:r.midY-2.8*alpha,width:5.6*alpha,height:5.6*alpha),
                 fill:Self.liveRed.withAlphaComponent(alpha),border:nil)
     }
+    /// A page of lines; lit (white, dark lines) while the prompter is open.
+    private func drawTeleprompter() {
+        let r=teleRect,alpha=teleAlpha
+        if teleprompterOn {
+            capsule(r,fill:NSColor(white:0.96,alpha:alpha),border:NSColor(white:1,alpha:alpha),line:1)
+        } else {
+            capsule(r,fill:NSColor(white:0.18,alpha:alpha),border:NSColor(white:0.47,alpha:0.8*alpha),line:1)
+        }
+        let ink=NSColor(white:teleprompterOn ? 0.1:1,alpha:alpha)
+        let s=r.width/30, c=NSPoint(x:r.midX,y:r.midY)
+        let page=NSRect(x:c.x-6*s,y:c.y-5*s,width:12*s,height:10*s)
+        let path=NSBezierPath(roundedRect:page,xRadius:2*s,yRadius:2*s)
+        ink.setStroke();path.lineWidth=1.3;path.stroke()
+        for (i,w) in [7.0,7,4.5].enumerated() {
+            let y=c.y+2.4*s-Double(i)*2.4*s
+            stroke([NSPoint(x:c.x-3.5*s,y:y),NSPoint(x:c.x-3.5*s+w*s,y:y)],color:ink,width:1.1)
+        }
+    }
     private func drawAction(at p: NSPoint,check: Bool,scale: Double,opacity: Double) {
         func pt(_ x:Double,_ y:Double)->NSPoint { NSPoint(x:p.x+x*scale,y:p.y+y*scale) }
         let color=NSColor(white:check ? 0.1:1,alpha:opacity)
@@ -387,10 +423,8 @@ final class BarDragSurface: NSView {
         let shadow=NSShadow();shadow.shadowBlurRadius=12;shadow.shadowOffset=NSSize(width:0,height:-2);shadow.shadowColor=NSColor(white:0,alpha:0.4);shadow.set()
         capsule(r,fill:.black,border:NSColor(white:0.2,alpha:1))
         NSGraphicsContext.restoreGraphicsState()
-        // Yapper's waveform logo motif.
-        for (i,h) in [7.0,13,9,15,6].enumerated() {
-            capsule(NSRect(x:ghost.x-7+Double(i)*3.5,y:ghost.y-h/2,width:1.5,height:h),fill:.white,border:nil)
-        }
+        // Yapper's own mark, white on the black disc.
+        if let mark=YapperMark.white { mark.draw(in:NSRect(x:ghost.x-9,y:ghost.y-9,width:18,height:18)) }
     }
 }
 
@@ -415,4 +449,34 @@ private func drawText(_ text:String,center:NSPoint,font:NSFont) {
     let attributes:[NSAttributedString.Key:Any]=[.font:font,.foregroundColor:NSColor.white]
     let size=(text as NSString).size(withAttributes:attributes)
     (text as NSString).draw(at:NSPoint(x:center.x-size.width/2,y:center.y-size.height/2),withAttributes:attributes)
+}
+
+/// Yapper's logo (the hand, Assets/YapperLogo.png) for the places that showed a stock symbol:
+/// the menu bar item and the pill you drag.
+enum YapperMark {
+    private static let source: NSImage? = Bundle.main.image(forResource: "YapperLogo")
+    /// The hand without the file's empty margin (it sits in the middle ~150 of 256 points).
+    private static func drawHand(in rect: NSRect) {
+        guard let source else { return }
+        let scale = source.size.width / 256
+        source.draw(in: rect, from: NSRect(x: 53 * scale, y: 50 * scale, width: 150 * scale, height: 150 * scale), operation: .sourceOver, fraction: 1)
+    }
+    /// A template image, so macOS draws it in the menu bar's own colour (light or dark).
+    static let menuBar: NSImage? = {
+        guard source != nil else { return NSImage(systemSymbolName: "hand.raised", accessibilityDescription: "Yapper") }
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in drawHand(in: rect); return true }
+        image.isTemplate = true
+        image.accessibilityDescription = "Yapper"
+        return image
+    }()
+    /// The mark in white, for dark surfaces.
+    static let white: NSImage? = {
+        guard source != nil else { return nil }
+        return NSImage(size: NSSize(width: 36, height: 36), flipped: false) { rect in
+            drawHand(in: rect)
+            NSColor.white.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+    }()
 }

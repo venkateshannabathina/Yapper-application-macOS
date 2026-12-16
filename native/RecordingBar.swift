@@ -15,6 +15,13 @@ final class RecordingBar {
     private let cancel: () -> Void
     /// The ring's red button: Live dictate on or off.
     private let live: () -> Void
+    /// The teleprompter button, left of the mic: opens or closes the prompter.
+    private let teleprompter: () -> Void
+    /// The pill on screen (nil while it's hidden): the prompter grows out of it and melts back in.
+    var pillScreenRect: NSRect? {
+        guard visible, window.isVisible else { return nil }
+        return window.convertToScreen(view.convert(view.bodyRect,to:nil))
+    }
     private var timer: Timer?
     private var tickInterval = BarMotion.frameInterval
     private var envelope = FlowBarEnvelope()
@@ -64,8 +71,8 @@ final class RecordingBar {
     private var tintTime = 0.0
 
     init(meter: AudioLevelMeter, primary: @escaping () -> Void, stop: @escaping () -> Void,
-         cancel: @escaping () -> Void, live: @escaping () -> Void = {}) {
-        self.meter=meter;self.primary=primary;self.stop=stop;self.cancel=cancel;self.live=live
+         cancel: @escaping () -> Void, live: @escaping () -> Void = {}, teleprompter: @escaping () -> Void = {}) {
+        self.meter=meter;self.primary=primary;self.stop=stop;self.cancel=cancel;self.live=live;self.teleprompter=teleprompter
         window.level = .floating
         dragWindow.level = .screenSaver
         window.contentView=view;dragWindow.contentView=dragView
@@ -89,6 +96,13 @@ final class RecordingBar {
         let time=now
         liveBlinkSince=on && visible && !reduceMotion ? time:nil
         if on { resumeNotices(after:Self.blinkLength+0.05) }
+        refreshVisibility()
+    }
+    /// Lights the teleprompter button while the prompter is open.
+    func setTeleprompter(_ on: Bool) {
+        guard on != view.teleprompterOn else{return}
+        view.teleprompterOn=on
+        view.updateDrawing()
         refreshVisibility()
     }
     /// Red, off, red, off, red: two blinks, then it stays red.
@@ -342,7 +356,8 @@ final class RecordingBar {
             if canHover || view.pressed {
                 if hoverBegan == nil { hoverBegan=time;animate(.hover,at:time) }
                 if let began=hoverBegan, time-began >= BarMotion.resize {
-                    setTooltip(view.action(at:local) == .secondary ? .secondary : .dictate,at:time)
+                    let pointed=view.action(at:local)
+                    setTooltip(pointed == .secondary ? .secondary : pointed == .teleprompter ? .teleprompter : .dictate,at:time)
                 }
             } else if hoverBegan != nil {
                 hoverBegan=nil;tooltip=nil;tooltipGoal=0;tooltipFrom=0
@@ -407,7 +422,7 @@ final class RecordingBar {
         }
         switch mode {
         case .resting:
-            if action == .secondary { live() } else if action == .primary { primary() }
+            if action == .secondary { live() } else if action == .teleprompter { teleprompter() } else if action == .primary { primary() }
         case .starting: if action == .cancel || action == .finish { cancel() }
         case .listening:
             if action == .cancel { cancel() } else if action == .finish || action == .primary { stop() }

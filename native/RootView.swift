@@ -89,6 +89,7 @@ struct RootView: View {
                 switch store.page {
                 case .home: ConversationView()
                 case .live: LivePage()
+                case .teleprompter: TeleprompterPage()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

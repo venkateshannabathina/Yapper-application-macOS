@@ -41,7 +41,11 @@ private struct SidebarItem: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: symbol).font(.system(size: 15)).frame(width: 20)
+                Group {
+                    if symbol == TeleprompterGlyph.symbolName { TeleprompterGlyph().frame(width: 16, height: 13) }
+                    else { Image(systemName: symbol).font(.system(size: 15)) }
+                }
+                .frame(width: 20)
                 if expanded {
                     Text(title).font(Fonts.rowTitle).lineLimit(1)
                     Spacer(minLength: 0)
@@ -83,5 +87,29 @@ extension View {
     /// Exact 13 pt preview line pitch on macOS 26+; tight line spacing before that.
     @ViewBuilder func previewLineHeight() -> some View {
         if #available(macOS 26.0, *) { self.lineHeight(.exact(points: 13)) } else { self.lineSpacing(-1) }
+    }
+}
+
+/// The teleprompter's mark, the same one the recording pill draws (BarSurface): a rounded page
+/// with two full lines and a short one.
+struct TeleprompterGlyph: View {
+    static let symbolName = "yapper.teleprompter"
+    var lineWidth: CGFloat = 1.4
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height, s = w / 12
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 2 * s, style: .continuous).stroke(lineWidth: lineWidth)
+                Path { p in
+                    for (i, length) in [7.0, 7.0, 4.5].enumerated() {
+                        let y = h / 2 - 2.4 * s + CGFloat(i) * 2.4 * s
+                        p.move(to: CGPoint(x: w / 2 - 3.5 * s, y: y))
+                        p.addLine(to: CGPoint(x: w / 2 - 3.5 * s + CGFloat(length) * s, y: y))
+                    }
+                }
+                .stroke(style: StrokeStyle(lineWidth: lineWidth * 0.85, lineCap: .round))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

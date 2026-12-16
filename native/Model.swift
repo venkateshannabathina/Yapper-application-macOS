@@ -21,18 +21,20 @@ final class Store {
 
 /// The main window's pages, in sidebar order.
 enum MainPage: String, CaseIterable, Identifiable {
-    case home, live
+    case home, live, teleprompter
     var id: Self { self }
     var title: String {
         switch self {
         case .home: "Home"
         case .live: "Live dictate"
+        case .teleprompter: "Teleprompter"
         }
     }
     var symbol: String {
         switch self {
         case .home: "square.grid.2x2"
         case .live: "record.circle"
+        case .teleprompter: TeleprompterGlyph.symbolName
         }
     }
 }

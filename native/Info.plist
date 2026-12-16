@@ -35,6 +35,8 @@
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Use your microphone when you start a dictation.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>When you turn on “Also record this Mac’s audio”, Yapper records the sound your Mac plays, like the other side of a call, along with your microphone.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Transcribe your dictation using Apple Speech. Some languages require Apple’s online service.</string>
 	<key>SUAutomaticallyUpdate</key>

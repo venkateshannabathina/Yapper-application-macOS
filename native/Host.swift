@@ -32,6 +32,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Any new recording interrupts an answer being read aloud, so the mic doesn't hear it.
         if state == "requesting" { MainActor.assumeIsolated { Speaker.shared.stop() } }
         model.speechState=state;model.speechMessage=message
+        // The teleprompter stops listening while you dictate, so the two never hear the same words.
+        MainActor.assumeIsolated { TeleprompterModel.shared.dictating = ["requesting","recording","processing"].contains(state) }
     }, onFinal: { [weak self] raw, id, mode in
         guard let self, let model=self.model else { return }
         let duration = self.recordingStart.map { Int((self.recordingEnd ?? Date()).timeIntervalSince($0) * 1000) } ?? 0
@@ -144,6 +146,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         model.onToggleLive={ [weak self] in self?.voice.toggleLive() }
+        model.accountKey={ MainActor.assumeIsolated { Account.shared.user?.id ?? "this-mac" } }
+        MainActor.assumeIsolated {
+            let prompter=TeleprompterModel.shared
+            prompter.locale={ [weak self] in self?.model.locale ?? "en-US" }
+            prompter.onOpenChange={ [weak self] open in self?.voice.setTeleprompter(open) }
+            prompter.pillRect={ [weak self] in self?.voice.pillRect }
+            prompter.showPage={ [weak self] in
+                Store.shared.page = .teleprompter; Store.shared.showingSettings = false
+                self?.showHome()
+            }
+        }
         voice.onLive={ [weak self] on in
             guard let self else { return }
             // Turning Live on starts a new session and shows it on the Live dictate page.
@@ -152,7 +165,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 MainActor.assumeIsolated { Store.shared.page = .live; Store.shared.showingSettings = false }
             }
             self.model.liveOn=on
-            self.status?.button?.image=NSImage(systemSymbolName:on ? "headphones":"waveform",accessibilityDescription:on ? "Yapper · Live dictate on":"Yapper")
+            self.status?.button?.image=YapperMark.menuBar
+            self.status?.button?.setAccessibilityLabel(on ? "Yapper · Live dictate on":"Yapper")
             if !on { MainActor.assumeIsolated { Speaker.shared.stop() } }
         }
         voice.onLiveNotice={ [weak self] notice in
@@ -291,6 +305,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func copyLastTranscript() {voice.copyLastTranscript()}
     /// Same as pressing the hands-free shortcut twice.
     @objc func toggleLive() {voice.toggleLive()}
+    /// Opens the latest script in the prompter, or closes it (same as the pill's button).
+    @objc func toggleTeleprompter() {MainActor.assumeIsolated { TeleprompterModel.shared.toggle() }}
     #if YAPPER_DEV
     /// Development builds: plays every island notice once, with this Mac's devices where possible.
     @objc func previewIsland() {
@@ -325,6 +341,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         app.addItem(withTitle:"Set up permissions…",action:#selector(showPermissions),keyEquivalent:"").target=self
         app.addItem(withTitle:"Copy last transcript",action:#selector(copyLastTranscript),keyEquivalent:"").target=self
         app.addItem(withTitle:"Live dictate",action:#selector(toggleLive),keyEquivalent:"").target=self
+        app.addItem(withTitle:"Teleprompter",action:#selector(toggleTeleprompter),keyEquivalent:"").target=self
         #if YAPPER_DEV   // development builds only (build.sh); releases never show these
         app.addItem(.separator())
         app.addItem(withTitle:"Run onboarding…",action:#selector(showOnboarding),keyEquivalent:"").target=self
@@ -342,9 +359,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let win=NSMenu(title:"Window");win.addItem(withTitle:"Close Window",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         let w=NSMenuItem();w.submenu=win;bar.addItem(w);NSApp.mainMenu=bar
         let tray=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
-        tray.button?.image=NSImage(systemSymbolName:"waveform",accessibilityDescription:"Yapper")
+        tray.button?.image=YapperMark.menuBar
         let menu=NSMenu();menu.addItem(withTitle:"Open Yapper",action:#selector(showHome),keyEquivalent:"").target=self
         menu.addItem(withTitle:"Live dictate",action:#selector(toggleLive),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"Teleprompter",action:#selector(toggleTeleprompter),keyEquivalent:"").target=self
         menu.addItem(.separator())
         menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:"").target=self
         MainActor.assumeIsolated { if let update=Updates.shared.menuItem() {menu.addItem(update)} }
@@ -373,6 +391,9 @@ extension Host: NSMenuItemValidation {
             // A tick while Live is on; turning it on needs the main window (its result shows there).
             item.state=model.liveOn ? .on:.off
             return model.liveOn || model.screen == .main
+        case #selector(toggleTeleprompter)?:
+            item.state=MainActor.assumeIsolated { TeleprompterModel.shared.isOpen } ? .on:.off
+            return model.screen == .main
         default: return true
         }
     }
