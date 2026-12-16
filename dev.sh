@@ -47,7 +47,7 @@ TESTS=(
     "data-folder-check|native/DataFolder.swift"
     "bluetooth-earbuds-check|native/BluetoothEarbuds.swift native/Microphones.swift"
     "edge-voice-check|native/EdgeVoice.swift"
-    "live-mode-check|native/LiveMode.swift native/AudioOutputs.swift"
+    "live-mode-check|native/LiveMode.swift native/AudioOutputs.swift native/LiveSwitch.swift"
     "long-dictation-check|native/SpeechSegments.swift"
     "modern-speech-check|native/ModernSpeech.swift"
     "native-format|native/TranscriptProcessor.swift"

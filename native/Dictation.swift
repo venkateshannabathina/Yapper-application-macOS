@@ -42,20 +42,33 @@ final class Dictation: NSObject {
     var handsFreeSilence: TimeInterval = 0
     /// Settings → Voice → Also record this Mac's audio.
     var recordSystemAudio = false
-    /// Live is on: earbud taps and the wired earphone button dictate. Off at every launch.
-    private(set) var liveOn = false
-    /// False while setup or the shortcut editor fills the window: Live's buttons are released.
-    private var liveAllowed = false
-    private var earbudTaps = true
-    /// Settings is learning which command the earbuds send (`learnEarbudGesture`).
-    private var learningEarbuds = false
-    private var earphoneWatch: Timer?
-    private var earphonesMissing = 0
+    /// Live is on: earbud taps and the wired earphone button dictate (see LiveSwitch).
+    var liveOn: Bool { live.isOn }
+    private lazy var live: LiveSwitch = {
+        let live = LiveSwitch()
+        live.inputs = { [weak self] earbuds, headset in
+            self?.bluetoothEarbuds.setEnabled(earbuds)
+            self?.shortcuts.setHeadsetEnabled(headset)
+        }
+        live.chime = { name in NSSound(named: NSSound.Name(name))?.play() }
+        // Turning Live off mid-sentence drops that recording rather than sending half of it.
+        live.willTurnOff = { [weak self] in
+            guard let self, self.mode == .live, self.phase == .requesting || self.phase == .recording else { return }
+            self.discard()
+        }
+        live.earphonesGone = { [weak self] in self?.earphonesGone() }
+        live.changed = { [weak self] on, notice in
+            // The pill turns red and blinks first; the notice opens once it has.
+            self?.recordingBar.setLive(on)
+            self?.onLiveNotice(notice)
+            self?.onLive(on)
+        }
+        live.refused = { [weak self] notice in self?.onLiveNotice(notice) }
+        return live
+    }()
     private var doublePress = DoublePress()
     /// Fn: hold to talk, double-tap for Hands-free (see HoldTaps).
     private var holdTaps = HoldTaps()
-    /// The earphones Live turned on with, to name them if they disconnect.
-    private var liveDevice: AudioOutput?
     private enum Phase { case idle, requesting, recording, processing, delivering }
     private enum Trigger { case button, hold, handsFree, headset, bluetoothEarbuds }
     private var trigger = Trigger.button
@@ -164,26 +177,15 @@ final class Dictation: NSObject {
     func refreshShortcutPermissions(){shortcuts.refreshPermissions()}
     /// `allowed`: the main window is showing (not setup or the shortcut editor).
     /// `earbudTaps`: Settings → Modes → Double-tap earbuds.
-    func setLiveInputs(allowed:Bool,earbudTaps:Bool){
-        liveAllowed=allowed;self.earbudTaps=earbudTaps
-        applyLiveInputs()
-    }
-    /// The earbud gesture and the wired earphone button belong to Yapper only while Live is on
-    /// (or for a moment while Settings learns the gesture); otherwise they keep controlling music.
-    private func applyLiveInputs(){
-        bluetoothEarbuds.setEnabled(learningEarbuds || (liveAllowed && liveOn && earbudTaps))
-        shortcuts.setHeadsetEnabled(liveAllowed && liveOn)
-    }
+    func setLiveInputs(allowed:Bool,earbudTaps:Bool){live.setInputs(allowed:allowed,earbudTaps:earbudTaps)}
     func setEarbudGesture(_ gesture:BluetoothEarbuds.Gesture){bluetoothEarbuds.gesture=gesture}
     /// Settings' Learn button: the next command the earphones send becomes Live's gesture. The
     /// earbuds are listened to just for this, even while Live is off; nothing is dictated.
     func learnEarbudGesture(_ done:@escaping (BluetoothEarbuds.Gesture?)->Void){
         guard phase == .idle else{done(nil);return}
-        learningEarbuds=true
-        applyLiveInputs()
+        live.setLearning(true)
         bluetoothEarbuds.learn{ [weak self] gesture in
-            self?.learningEarbuds=false
-            self?.applyLiveInputs()
+            self?.live.setLearning(false)
             done(gesture)
         }
     }
@@ -252,66 +254,19 @@ final class Dictation: NSObject {
 
     // MARK: Live
 
-    func toggleLive() {
-        if liveOn { setLive(false, notice: .off) } else { turnLiveOn() }
-    }
+    func toggleLive() { live.toggle() }
     /// The X on the "Live dictate on" notice.
-    func turnLiveOff() { if liveOn { setLive(false, notice: .off) } }
-
+    func turnLiveOff() { live.turnOff() }
     /// Turns Live on if the sound plays through earphones; otherwise says why it can't.
-    func turnLiveOn() {
-        guard liveAllowed, !liveOn else { return }
-        guard let earphones = Earphones.current() else {
-            chime("Basso")
-            onLiveNotice(Earphones.connected().first.map { .needsOutput($0, current: AudioOutputs.defaultOutput()) } ?? .needsEarphones)
-            return
-        }
-        log.notice("Live on with \(earphones.name, privacy: .public)")
-        liveDevice = earphones
-        setLive(true, notice: .on(earphones, earbudTaps: earbudTaps))
-    }
+    func turnLiveOn() { live.turnOn() }
 
-    private func setLive(_ on: Bool, notice: LiveNotice) {
-        guard on != liveOn else { return }
-        // Turning Live off mid-sentence drops that recording rather than sending half of it.
-        if !on && mode == .live && (phase == .requesting || phase == .recording) { discard() }
-        liveOn = on
-        if !on { log.notice("Live off") }
-        applyLiveInputs()
-        watchEarphones()
-        chime(on ? "Glass" : "Bottle")
-        // The pill turns red and blinks first; the notice opens once it has.
-        recordingBar.setLive(on)
-        onLiveNotice(notice)
-        onLive(on)
-    }
-
-    /// While Live is on, checks every second that earphones are still connected.
-    private func watchEarphones() {
-        earphoneWatch?.invalidate(); earphoneWatch = nil; earphonesMissing = 0
-        guard liveOn else { return }
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            if Earphones.anyConnected() { self.earphonesMissing = 0; return }
-            self.earphonesMissing += 1
-            // Two checks in a row, so a momentary route change doesn't end Live.
-            if self.earphonesMissing >= 2 { self.earphonesGone() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        earphoneWatch = timer
-    }
-
-    /// Earphones out: a Live recording keeps what was said so far, and Live turns off.
+    /// Earphones out: a Live recording keeps what was said so far (LiveSwitch then turns Live off).
     private func earphonesGone() {
         if mode == .live && phase == .recording {
             deliveryWarning = "Earphones disconnected, so recording stopped there."
             stop()
         } else if mode == .live && phase == .requesting { cancel() }
-        setLive(false, notice: .offDisconnected(liveDevice))
     }
-
-    /// macOS's own alert sounds, played to the sound output (your earphones while Live is on).
-    private func chime(_ name: String) { NSSound(named: NSSound.Name(name))?.play() }
 
     private func begin(_ source: Trigger) {
         guard phase == .idle else { return }

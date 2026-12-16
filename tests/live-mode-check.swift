@@ -102,6 +102,34 @@ import Foundation
         assert(!taps.pressed(at: 30)); taps.chorded()
         assert(taps.released(at: 33) == .held)           // a key brushed during a long dictation keeps it
 
-        print("PASS live mode: earphone rule, double press, Fn hold and double tap, device notices")
+
+        // The Live switch: on only with earphones playing, inputs only while on, off when they go.
+        let airPods = AudioOutput(id: 1, uid: "buds", name: "AirPods", transport: kAudioDeviceTransportTypeBluetooth)
+        var playing: AudioOutput? = nil, connected = true
+        var events: [String] = [], inputs = (earbuds: false, headset: false)
+        let live = LiveSwitch()
+        live.earphones = { playing }; live.anyEarphones = { connected }; live.refusal = { .needsEarphones }
+        live.inputs = { inputs = ($0, $1) }
+        live.chime = { events.append("chime \($0)") }
+        live.willTurnOff = { events.append("drop") }
+        live.earphonesGone = { events.append("gone") }
+        live.changed = { on, _ in events.append(on ? "on" : "off") }
+        live.refused = { _ in events.append("refused") }
+        live.turnOn(); assert(!live.isOn && events.isEmpty, "Not until the main window shows")
+        live.setInputs(allowed: true, earbudTaps: true); assert(inputs == (false, false))
+        live.turnOn(); assert(!live.isOn && events == ["chime Basso", "refused"], "No earphones playing")
+        events = []; playing = airPods
+        live.toggle(); assert(live.isOn && inputs == (true, true) && events == ["chime Glass", "on"])
+        live.setInputs(allowed: true, earbudTaps: false); assert(inputs == (false, true), "Earbud taps off: the wired button still works")
+        events = []; connected = false
+        live.checkEarphones(); assert(live.isOn, "One missed check is a route change")
+        connected = true; live.checkEarphones(); connected = false; live.checkEarphones(); assert(live.isOn)
+        live.checkEarphones(); assert(!live.isOn && events == ["gone", "drop", "chime Bottle", "off"] && inputs == (false, false))
+        live.setLearning(true); assert(inputs == (true, false), "Learning listens to the earbuds with Live off")
+        live.setLearning(false); assert(inputs == (false, false))
+        connected = true; live.setInputs(allowed: false, earbudTaps: true); events = []
+        live.toggle(); assert(!live.isOn && events.isEmpty)
+
+        print("PASS live mode: earphone rule, double press, Fn hold and double tap, device notices, Live switch")
     }
 }
