@@ -55,6 +55,7 @@ TESTS=(
     "native-profile|native/ProfileStore.swift native/TranscriptProcessor.swift"
     "reply-match-check|native/ReplyMatch.swift"
     "script-follower-check|native/ScriptFollower.swift"
+    "system-audio-mix-check|native/SystemAudio.swift"
     "recording-bar|native/BarMotion.swift native/BarSurface.swift native/RecordingBar.swift native/AudioLevelMeter.swift native/IslandNotice.swift"
     "island-notice-check|native/IslandNotice.swift native/Island.swift native/BarMotion.swift native/AudioOutputs.swift native/LiveMode.swift"
     "session-file-check|native/SessionFile.swift native/AccountProtocol.swift native/DataFolder.swift"

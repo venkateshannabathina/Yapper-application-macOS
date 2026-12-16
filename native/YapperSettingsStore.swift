@@ -26,6 +26,8 @@ final class YapperSettingsStore {
     // MARK: Voice
     /// Chimes when a Live recording starts and stops listening.
     var sounds: Bool { didSet { save("sounds", sounds) } }
+    /// Dictations also record what this Mac plays, like the other side of a call (SystemAudio.swift).
+    var systemAudio: Bool { didSet { save("systemAudio", systemAudio) } }
 
     // MARK: Agents (placeholder until the MCP connection flow exists)
     enum Agent: String, CaseIterable, Identifiable {
@@ -78,7 +80,7 @@ final class YapperSettingsStore {
     private static let keys = ["autoSend", "sendKey", "silenceStop", "sounds", "connectedAgents", "summaryStyle", "readAloud", "readingVoice"]
 
     private init() {
-        autoSend = true; sendKey = .returnKey; silenceStop = .off; sounds = true
+        autoSend = true; sendKey = .returnKey; silenceStop = .off; sounds = true; systemAudio = false
         connectedAgents = []; summaryStyle = .adhd; readAloud = .handsFreeOnly; readingVoice = ""
         readingRate = 0; readingPitch = 0; readingVolume = 1
     }
@@ -99,6 +101,7 @@ final class YapperSettingsStore {
         sendKey = SendKey(rawValue: s["sendKey"] as? String ?? "") ?? .returnKey
         silenceStop = SilenceStop(rawValue: s["silenceStop"] as? Int ?? 0) ?? .off
         sounds = s["sounds"] as? Bool ?? true
+        systemAudio = s["systemAudio"] as? Bool ?? false
         connectedAgents = Set(s["connectedAgents"] as? [String] ?? [])
         summaryStyle = SummaryStyle(rawValue: s["summaryStyle"] as? String ?? "") ?? .adhd
         readAloud = ReadAloud(rawValue: s["readAloud"] as? String ?? "") ?? .handsFreeOnly

@@ -248,7 +248,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
         MainActor.assumeIsolated {
             let s=YapperSettingsStore.shared
             voice.liveSends=s.autoSend;voice.liveCommandReturn=s.sendKey == .commandReturn
-            voice.chimes=s.sounds;voice.handsFreeSilence=TimeInterval(s.silenceStop.rawValue)
+            voice.chimes=s.sounds;voice.recordSystemAudio=s.systemAudio;voice.handsFreeSilence=TimeInterval(s.silenceStop.rawValue)
         }
         soundOutputs.setEnabled(ready && !check && model.deviceNotices)
         // The main window is always the dark Siri look; sign-in and setup keep their light design.

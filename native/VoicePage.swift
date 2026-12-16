@@ -62,6 +62,14 @@ struct VoicePage: View {
                                                            set: { model.setSetting("deviceNotices", $0) }))
                         .labelsHidden().toggleStyle(.switch)
                 }
+                if #available(macOS 14.2, *) {
+                    SettingsRow(title: "Also record this Mac's audio",
+                                hint: "Hears the other side of a call too. macOS asks once.") {
+                        Toggle("Also record this Mac's audio", isOn: $settings.systemAudio)
+                            .labelsHidden().toggleStyle(.switch)
+                            .disabled(busy)
+                    }
+                }
                 SettingsRow(title: "Start and stop sounds",
                             hint: "A tick when listening starts and stops.") {
                     Toggle("Start and stop sounds", isOn: $settings.sounds)

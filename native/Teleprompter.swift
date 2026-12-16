@@ -265,7 +265,7 @@ final class TeleprompterModel: ObservableObject {
         let words = text.split(whereSeparator: { $0.isWhitespace })
         heard = words.suffix(4).joined(separator: " ")
         let moved = follower.hear(text)
-        Self.log.notice("Heard \(text.suffix(80), privacy: .public) → word \(self.follower.current) moved=\(moved)")
+        Self.log.debug("Heard \(text.suffix(80), privacy: .private) → word \(self.follower.current) moved=\(moved)")
         if follower.finished { pause() }
     }
 

@@ -33,6 +33,8 @@ final class Dictation: NSObject {
     private let cues = CuePlayer()
     /// Hands-free stops itself after this much quiet once you've spoken (0: never).
     var handsFreeSilence: TimeInterval = 0
+    /// Settings → Voice → Also record this Mac's audio.
+    var recordSystemAudio = false
     /// Live is on: earbud taps and the wired earphone button dictate. Off at every launch.
     private(set) var liveOn = false
     /// False while setup or the shortcut editor fills the window: Live's buttons are released.
@@ -76,6 +78,8 @@ final class Dictation: NSObject {
     }
     private var generation = UUID()
     private var localMicrophone: LocalMicrophoneCapture?
+    /// This Mac's own audio, mixed into the recording when Settings → Voice asks for it.
+    private var systemAudio: AnyObject?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var recognizer: SFSpeechRecognizer?
@@ -369,7 +373,16 @@ final class Dictation: NSObject {
         capture = segments
         meter.reset()
         let levelMeter=meter
+        // Also this Mac's audio (the other side of a call): mixed into the mic's buffers.
+        var mixer: SystemAudioMixer?
+        if recordSystemAudio, #available(macOS 14.2, *) {
+            let mix = SystemAudioMixer()
+            let tap = SystemAudioTap { samples, rate in mix.push(samples, rate: rate) }
+            if tap.start() { mixer = mix; systemAudio = tap }
+            else { log.notice("Recording without this Mac's audio: System Audio Recording not allowed") }
+        }
         let receive:(AVAudioPCMBuffer)->Void={ [weak self] buffer in
+            mixer?.mix(into: buffer)
             levelMeter.ingest(buffer)
             if segments.append(buffer) {
                 DispatchQueue.main.async {
@@ -645,6 +658,8 @@ final class Dictation: NSObject {
 
     private func stopAudio() {
         if let localMicrophone {localMicrophone.stop();self.localMicrophone=nil}
+        if #available(macOS 14.2, *), let tap = systemAudio as? SystemAudioTap { tap.stop() }
+        systemAudio = nil
     }
 
     private func resetSession() {
